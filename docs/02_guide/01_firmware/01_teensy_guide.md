@@ -110,6 +110,17 @@ MRider가 쓰는 신호는 네 종류이고, 각각 Teensy 안의 전용 하드�
 펄스는 Teensy 안의 타이머 하드웨어(FlexPWM)가 만든다. 한번 폭을 정해 두면 펌웨어가 멈춰도 **타이머는 같은 펄스를
 계속 낸다**는 점을 기억해 두자. 워치독이 필요한 이유가 여기서 나온다.
 
+**펄스가 모터까지 가는 길.** 펄스는 모터 드라이버로 바로 가지 않고 **신호 MUX**를 거친다.
+
+![PWM 신호 경로: Teensy 핀 2(조향)와 핀 3(구동)이 신호 기판의 PWM 1·PWM 2 헤더를 거쳐 신호 MUX(Pololu 2806)의 M1·M2(MASTER)로, 수신기 FS-iA6B의 CH1·CH2가 S1·S2(SLAVE)로, CH5(SwA)가 SEL로 들어간다. MUX의 OUT1·OUT2는 신호·GND만 MDDS30의 RC1·RC2로 가고, MDDS30의 Left 출력(MLA·MLB)은 조향 모터, Right 출력(MRA·MRB)은 구동 모터 두 개로 간다](images/pwm_signal_path.svg)
+
+- MUX는 수신기 CH5(SwA)로 둘 중 하나를 고른다. SwA LOW면 Teensy(MASTER), SwA HIGH(1700 µs 초과)면 수신기(SLAVE)다.
+  SEL 신호가 끊기면 Teensy 쪽에 머문다(FAILMODE 점퍼를 잇지 않았을 때). 연결은 `03-electrical.md` §3.5.1,
+  FAILMODE는 `dbw.md` §11.2, 1700 µs는 Pololu 2806 제품 페이지(2026-11-23 확인)가 출처다.
+- 번호는 "1은 1끼리, 2는 2끼리"다. 핀 2 → PWM 1 → M1 → OUT1 → RC1 → 조향, 핀 3 → PWM 2 → M2 → OUT2 → RC2 → 구동.
+- 차량 최종 형태에서는 MDDS30 출력과 모터 사이에 릴레이 MUX(STOCK ↔ DBW)가 하나 더 들어간다(`03-electrical.md` §3.4).
+- 그림을 고치려면 `images/gen_pwm_signal_path.py`를 수정하고 다시 실행한다.
+
 ### 3.3 I²C — 각도 센서 읽기 (핀 18, 19)
 
 **AS5600**은 자석의 방향으로 각도를 재는 센서다. 회전축 끝에 자석을 붙이고 그 앞에 센서를 두면, 한 바퀴를
