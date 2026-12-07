@@ -26,6 +26,9 @@ setup(
             'drive_course = mitt_bench.drive_course:main',
             'launch_inventory = mitt_bench.launch_inventory:main',
             'twin_launch_check = mitt_bench.twin_launch_check:main',
+            'record_course = mitt_bench.record_course:main',
+            'map_quality = mitt_bench.map_quality:main',
+            'slam_rehearsal = mitt_bench.slam_rehearsal:main',
         ],
     },
 )

@@ -22,6 +22,7 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Twist
+from rcl_interfaces.msg import ParameterDescriptor
 import rclpy
 from rclpy.node import Node
 import yaml
@@ -40,7 +41,9 @@ class DriveCourse(Node):
         super().__init__('drive_course')
 
         def p(name, default):
-            return self.declare_parameter(name, default).value
+            # dynamic typing: laps:=2 or speedup:=2 must not die for not being written 2.0
+            return self.declare_parameter(
+                name, default, ParameterDescriptor(dynamic_typing=True)).value
 
         share = get_package_share_directory('mitt_sim')
         self.course_file = p('course', os.path.join(share, 'config', 'courses', 'loop_course.yaml'))
