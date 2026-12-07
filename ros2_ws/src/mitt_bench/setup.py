@@ -24,6 +24,8 @@ setup(
             'sim_vs_real = mitt_bench.sim_vs_real:main',
             'make_course = mitt_bench.course:main',
             'drive_course = mitt_bench.drive_course:main',
+            'launch_inventory = mitt_bench.launch_inventory:main',
+            'twin_launch_check = mitt_bench.twin_launch_check:main',
         ],
     },
 )
