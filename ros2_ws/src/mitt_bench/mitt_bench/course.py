@@ -370,6 +370,35 @@ def path_length(path):
     return sum(math.dist(path[i][:2], path[(i + 1) % len(path)][:2]) for i in range(len(path)))
 
 
+def straight_path(x0, y0, yaw0, length, step=0.05):
+    """A straight line of `length` from a pose, along its heading, as [(x, y, yaw)]."""
+    k = max(1, round(length / step))
+    c, sn = math.cos(yaw0), math.sin(yaw0)
+    return [(x0 + c * length * i / k, y0 + sn * length * i / k, yaw0) for i in range(k + 1)]
+
+
+def figure8_path(x0, y0, yaw0, radius, step=0.05):
+    """A closed figure-8 through a pose: a full left circle, then a full right circle.
+
+    Both circles touch at the pose, tangent to its heading, so the run ends where and how it began.
+    """
+    out = []
+    for side in (+1, -1):                          # +1 left (counter-clockwise), -1 right
+        cx = x0 - side * radius * math.sin(yaw0)
+        cy = y0 + side * radius * math.cos(yaw0)
+        a0 = math.atan2(y0 - cy, x0 - cx)
+        k = max(1, round(2 * math.pi * radius / step))
+        for i in range(k):
+            a = a0 + side * 2 * math.pi * i / k
+            out.append((cx + radius * math.cos(a), cy + radius * math.sin(a),
+                        _wrap(a + side * math.pi / 2)))
+    return out
+
+
+def _wrap(a):
+    return math.atan2(math.sin(a), math.cos(a))
+
+
 def vehicle_numbers(vehicle):
     """(footprint corners, Nav2 planner radius) of vehicle N, from mitt_description's own code."""
     from ament_index_python.packages import get_package_share_directory

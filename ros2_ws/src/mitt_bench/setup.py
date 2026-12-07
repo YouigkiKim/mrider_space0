@@ -29,6 +29,7 @@ setup(
             'record_course = mitt_bench.record_course:main',
             'map_quality = mitt_bench.map_quality:main',
             'slam_rehearsal = mitt_bench.slam_rehearsal:main',
+            'odometry_rehearsal = mitt_bench.odometry_rehearsal:main',
         ],
     },
 )
