@@ -55,6 +55,7 @@ namespace {
 constexpr uint8_t kPinEncA = 0, kPinEncB = 1;
 constexpr uint8_t kPinSteer = 2, kPinDrive = 3;
 constexpr uint8_t kPinRelay = 21;
+constexpr uint8_t kPinSense = 20;   // E-stop sense (relay-coil supply divider): HIGH = released, LOW = pressed / wire open
 constexpr uint8_t kPinLoop = 13;
 
 // ---- timing ----
@@ -145,6 +146,11 @@ bool g_slog = false;  // sensor stream, 100 Hz, armed or not (tools/sensor_test.
 uint32_t g_log_dropped = 0;
 uint32_t g_last_line_ms = 0;
 uint32_t g_tick = 0;
+// Relay MUX gate (pin 21) + E-stop sense (pin 20), same rules as estop_relay_check: the gate goes HIGH only on
+// `relay on` with the sense HIGH, drops by itself the moment the sense goes LOW, and never comes back on its own.
+bool g_gate = false;
+bool g_sense = false;
+uint32_t g_sense_changes = 0;
 uint32_t g_next_tick_us = 0;
 bool g_banner = false;
 bool g_loop_pin = false;
@@ -358,6 +364,21 @@ void Load() {
   g_loop.g.effort_max = s.effort_max;
 }
 
+void SetGate(bool on, const char* why) {
+  g_gate = on;
+  digitalWriteFast(kPinRelay, on ? HIGH : LOW);
+  Serial.printf("[%8lu ms] relay %s (%s)\n", (unsigned long)millis(), on ? "DBW (gate HIGH)" : "STOCK (gate LOW)", why);
+}
+
+void SenseTick() {
+  const bool s = digitalReadFast(kPinSense);
+  if (s == g_sense) return;
+  g_sense = s;
+  ++g_sense_changes;
+  Serial.printf("[%8lu ms] e-stop sense %s\n", (unsigned long)millis(), s ? "LOW -> HIGH (released)" : "HIGH -> LOW (pressed or wire open)");
+  if (!s && g_gate) SetGate(false, "auto: e-stop sense low");
+}
+
 void Help() {
   Serial.println(F(
       "\nMRider bench -- closed_loop_check (all sensors + steering position loop)\n"
@@ -375,6 +396,8 @@ void Help() {
       "  rc on|off         while armed: steering stick = ANGLE, loop stays closed (SwA LOW)\n"
       "  log on|off        200 Hz CSV:  L,t_ms,sp_deg,ang_deg,effort,p,i,d,flags\n"
       "  slog on|off       100 Hz sensor CSV: S,t_ms,raw,agc,status,read_ok,magnet_ok,enc,rc_fresh,ch1,ch5\n"
+      "  relay on|off      relay MUX gate (pin 21): on = DBW, refused while e-stop sense (pin 20) is LOW;\n"
+      "                    drops to STOCK by itself when the e-stop is pressed and stays there\n"
       "  save              c0, locks, signs, gains -> EEPROM\n"
       "flags: 1 angle untrusted, 4 at limit, 8 stall, 16 RC stale, 32 MUX on receiver (Layer B)\n"));
   PrintCal();
@@ -594,6 +617,15 @@ void Command(char* line, uint32_t now_ms) {
   } else if (!strcmp(cmd, "slog")) {
     g_slog = a1 && !strcmp(a1, "on");
     Serial.printf("slog %s\n", g_slog ? "on (S,t_ms,raw,agc,status,read_ok,magnet_ok,enc,rc_fresh,ch1,ch5)" : "off");
+  } else if (!strcmp(cmd, "relay") || !strcmp(cmd, "gate")) {
+    if (a1 && !strcmp(a1, "on")) {
+      if (!g_sense) Serial.println(F("refused: e-stop sense LOW (pressed or wire open)"));
+      else SetGate(true, "cmd");
+    } else if (a1 && !strcmp(a1, "off")) {
+      SetGate(false, "cmd");
+    } else {
+      Serial.printf("relay %s, e-stop sense %s (relay on|off)\n", g_gate ? "DBW" : "STOCK", g_sense ? "HIGH" : "LOW");
+    }
   } else if (!strcmp(cmd, "save")) Save();
   else Serial.printf("unknown: %s (help)\n", cmd);
 }
@@ -717,7 +749,7 @@ void Report(uint32_t now_ms) {
     Serial.printf("ch1 %4u ch2 %4u ch5 %4u ch6 %4u", g_ch[0], g_ch[1], g_ch[4], g_ch[5]);
   else
     Serial.print(g_rc_ever ? "LOST" : "none");
-  Serial.printf(" | %s flags %u\n", mag, flags);
+  Serial.printf(" | %s flags %u | relay %s estop %s\n", mag, flags, g_gate ? "DBW" : "STOCK", g_sense ? "released" : "LOW");
 }
 
 }  // namespace
@@ -729,7 +761,9 @@ void setup() {
   g_wdt.begin(cfg);
 
   pinMode(kPinRelay, OUTPUT);
-  digitalWrite(kPinRelay, LOW);  // STOCK; this sketch never touches the relay
+  digitalWrite(kPinRelay, LOW);  // STOCK at boot; only `relay on` (sense HIGH) raises it
+  pinMode(kPinSense, INPUT_PULLDOWN);  // a broken sense wire must read "stopped"
+  g_sense = digitalReadFast(kPinSense);
   pinMode(kPinLoop, OUTPUT);
   analogWriteResolution(kResBits);
   analogWriteFrequency(kPinSteer, kFrameHz);
@@ -767,6 +801,7 @@ void loop() {
     Help();
   }
 
+  SenseTick();
   ReadAngle(now_us);
   ReadIbus(now_ms);
   HandleSerial(now_ms);
