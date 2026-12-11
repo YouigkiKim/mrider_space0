@@ -31,6 +31,8 @@ ap.add_argument("--port", default=None)
 ap.add_argument("--demo", action="store_true", help="fake data instead of a Teensy")
 ap.add_argument("--shot", default=None, help="render one frame to this PNG and exit")
 ap.add_argument("--out", default=os.path.expanduser("~/mrider_bench_logs"))
+ap.add_argument("--replay", default=None, help="play back a hall_live_*.csv recording instead of a Teensy")
+ap.add_argument("--at", type=float, default=None, help="with --replay: start (window) / --shot: frame time [s]")
 args = ap.parse_args()
 
 import matplotlib
@@ -47,6 +49,8 @@ if os.path.exists(FONT):
     plt.rcParams["font.family"] = fm.FontProperties(fname=FONT).get_name()
 plt.rcParams["axes.unicode_minus"] = False
 plt.rcParams["toolbar"] = "None"
+for _k in ("keymap.grid", "keymap.grid_minor", "keymap.save", "keymap.quit"):
+    plt.rcParams[_k] = []
 
 BG, PANEL, INK, MUTED, GRID = "#0f1412", "#161d1a", "#e8efe9", "#93a39a", "#2a3530"
 UP, DOWN, IDLE, ACC = "#3aa0ff", "#ff7a45", "#93a39a", "#3cc99a"
@@ -55,7 +59,7 @@ UP, DOWN, IDLE, ACC = "#3aa0ff", "#ff7a45", "#93a39a", "#3cc99a"
 lock = threading.Lock()
 T = collections.deque(maxlen=8000)    # seconds since start
 C = collections.deque(maxlen=8000)    # raw encoder count from the Teensy
-state = {"ok": False, "msg": "Teensy 연결 중…", "rows": 0, "last_rx": 0.0}
+state = {"ok": False, "msg": "Teensy 연결 중…", "rows": 0, "last_rx": 0.0, "ser": None, "relay": None, "estop": None, "rc": None}
 stop = threading.Event()
 
 
@@ -73,52 +77,83 @@ def demo_reader():
 
 
 def serial_reader():
+    """Read the Teensy; if the USB link drops, keep the CSV and reconnect by itself."""
     try:
         import serial
     except ImportError:
         state["msg"] = "pyserial 없음: pip install pyserial"
         return
-    port = args.port or (sorted(glob.glob("/dev/ttyACM*")) or [None])[0]
-    if not port:
-        state["msg"] = "/dev/ttyACM* 없음 — Teensy USB를 확인하세요"
-        return
-    try:
-        ser = serial.Serial(port, 115200, timeout=0.1)
-    except Exception as e:  # port busy, permissions
-        state["msg"] = f"{port} 열기 실패: {e}"
-        return
     os.makedirs(args.out, exist_ok=True)
     log = open(os.path.join(args.out, "hall_live_" + dt.datetime.now().strftime("%Y%m%d_%H%M%S") + ".csv"), "w")
     log.write("t_s,t_ms,enc\n")
-    time.sleep(0.3)
-    ser.reset_input_buffer()
-    ser.write(b"slog on\n")
-    state.update(ok=True, msg=f"{port} 연결됨")
-    buf = b""
-    t0 = None
+    t0 = None; last_ms = None; offset = 0.0; drops = 0
     try:
         while not stop.is_set():
-            chunk = ser.read(4096)
-            if not chunk:
-                continue
-            buf += chunk
-            while b"\n" in buf:
-                line, buf = buf.split(b"\n", 1)
-                p = line.decode(errors="replace").strip().split(",")
-                if len(p) < 8 or p[0] != "S":
-                    continue
+            port = args.port or (sorted(glob.glob("/dev/ttyACM*")) or [None])[0]
+            if not port:
+                state.update(ok=False, msg="Teensy USB 없음 — 다시 연결 기다리는 중" + (f" (끊김 {drops}회)" if drops else ""))
+                time.sleep(0.5); continue
+            try:
+                ser = serial.Serial(port, 115200, timeout=0.1)
+                time.sleep(0.3)
+                ser.reset_input_buffer()
+                ser.write(b"slog on\n")
+            except Exception as e:
+                state.update(ok=False, msg=f"{port} 여는 중… ({e.__class__.__name__})")
+                time.sleep(0.5); continue
+            state["ser"] = ser
+            state.update(ok=True, msg=f"{port} 연결됨" + (f" · USB 끊김 후 재연결 {drops}회" if drops else ""))
+            buf = b""
+            try:
+                while not stop.is_set():
+                    chunk = ser.read(4096)
+                    if not chunk:
+                        continue
+                    buf += chunk
+                    while b"\n" in buf:
+                        line, buf = buf.split(b"\n", 1)
+                        text = line.decode(errors="replace").strip()
+                        p = text.split(",")
+                        if len(p) < 8 or p[0] != "S":
+                            if "relay DBW" in text:
+                                state["relay"] = "DBW"
+                            elif "relay STOCK" in text:
+                                state["relay"] = "STOCK"
+                            if "estop released" in text or "(released)" in text:
+                                state["estop"] = True
+                            elif "estop LOW" in text or "(pressed or wire open)" in text:
+                                state["estop"] = False
+                            continue
+                        try:
+                            t_ms, enc = int(p[1]), int(p[7])
+                        except ValueError:
+                            continue
+                        if len(p) >= 11:
+                            try:
+                                state["rc"] = (int(p[8]), int(p[9]), int(p[10]))
+                            except ValueError:
+                                pass
+                        if t0 is None:
+                            t0 = t_ms
+                        elif last_ms is not None and t_ms < last_ms - 1000:   # the Teensy itself restarted
+                            offset += (last_ms - t0) / 1000.0
+                            t0 = t_ms
+                        last_ms = t_ms
+                        t = offset + (t_ms - t0) / 1000.0
+                        with lock:
+                            T.append(t); C.append(enc); state["rows"] += 1; state["last_rx"] = time.time()
+                        log.write(f"{t:.3f},{t_ms},{enc}\n")
+                    log.flush()
+            except Exception:
+                drops += 1
+                state.update(ok=False, msg=f"USB 끊김 — 다시 연결하는 중 (끊김 {drops}회)")
+            finally:
+                state["ser"] = None
                 try:
-                    t_ms, enc = int(p[1]), int(p[7])
-                except ValueError:
-                    continue
-                if t0 is None:
-                    t0 = t_ms
-                t = (t_ms - t0) / 1000.0
-                with lock:
-                    T.append(t); C.append(enc); state["rows"] += 1; state["last_rx"] = time.time()
-                log.write(f"{t:.3f},{t_ms},{enc}\n")
-    except Exception as e:
-        state.update(ok=False, msg=f"시리얼 오류: {e}")
+                    ser.close()
+                except Exception:
+                    pass
+            time.sleep(0.5)
     finally:
         try:
             ser.write(b"slog off\n"); time.sleep(0.1); ser.close()
@@ -127,7 +162,38 @@ def serial_reader():
         log.close()
 
 
-threading.Thread(target=demo_reader if args.demo else serial_reader, daemon=True).start()
+def replay_reader():
+    rows = []
+    for ln in open(args.replay).read().splitlines()[1:]:
+        p = ln.split(",")
+        if len(p) == 3:
+            try:
+                rows.append((float(p[0]), int(p[2])))
+            except ValueError:
+                pass
+    state.update(ok=True, msg="기록 재생: " + os.path.basename(args.replay))
+    t_end = args.at if args.at is not None else (rows[-1][0] if rows else 0)
+    if args.shot:  # load everything up to --at at once
+        with lock:
+            for t, c in rows:
+                if t > t_end:
+                    break
+                T.append(t); C.append(c)
+            state["last_rx"] = time.time()
+        return
+    t0w = time.time() - (args.at or 0.0)
+    for t, c in rows:
+        if args.at and t < args.at - WINDOW_S:
+            continue
+        while not stop.is_set() and time.time() - t0w < t:
+            time.sleep(0.005)
+        if stop.is_set():
+            return
+        with lock:
+            T.append(t); C.append(c); state["last_rx"] = time.time()
+
+
+threading.Thread(target=replay_reader if args.replay else (demo_reader if args.demo else serial_reader), daemon=True).start()
 
 # ------------------------------------------------------------------------------------------ figure
 fig = plt.figure(figsize=(16, 9), facecolor=BG)
@@ -139,7 +205,8 @@ gs = fig.add_gridspec(2, 3, width_ratios=[1.05, 1.0, 2.3], height_ratios=[1, 1.1
 fig.text(0.035, 0.935, "Hall 엔코더 실시간 카운트", fontsize=30, fontweight="bold", color=INK)
 fig.text(0.035, 0.892, "DRV5013 × 2 (A, B) → Teensy 4.1 하드웨어 쿼드러처 디코더 (핀 0, 1) · 자석 18개 링 · 36카운트 = 1바퀴 · 100 Hz 기록", fontsize=14, color=MUTED)
 status_txt = fig.text(0.975, 0.935, "", fontsize=13, color=MUTED, ha="right")
-fig.text(0.035, 0.03, "r = 여기를 0으로   space = 일시정지   q = 종료", fontsize=12, color=MUTED)
+fig.text(0.035, 0.03, "r = 여기를 0으로   space = 일시정지   g = 릴레이 DBW   x = 릴레이 순정   q = 종료", fontsize=12, color=MUTED)
+drive_txt = fig.text(0.975, 0.03, "", fontsize=13, color=MUTED, ha="right", fontweight="bold")
 
 
 def panel(ax):
@@ -201,6 +268,13 @@ def on_key(ev):
             view["zero"] = C[-1] if C else 0
     elif ev.key == " ":
         view["paused"] = not view["paused"]
+    elif ev.key in ("g", "x"):
+        ser = state.get("ser")
+        if ser is not None:
+            try:
+                ser.write(b"relay on\n" if ev.key == "g" else b"relay off\n")
+            except Exception:
+                pass
 
 
 fig.canvas.mpl_connect("key_press_event", on_key)
@@ -209,9 +283,18 @@ fig.canvas.mpl_connect("key_press_event", on_key)
 def update(_):
     with lock:
         t = list(T); c = list(C)
-    alive = time.time() - state["last_rx"] < 1.0
+    alive = time.time() - state["last_rx"] < 1.0 or bool(args.replay)
     status_txt.set_text(state["msg"] + ("" if alive or not state["ok"] else "  ·  데이터 끊김") + ("  ·  일시정지" if view["paused"] else ""))
     status_txt.set_color(ACC if (state["ok"] and alive) else "#ff6b5e")
+    relay, estop, rc = state.get("relay"), state.get("estop"), state.get("rc")
+    parts = ["릴레이 " + ("DBW" if relay == "DBW" else "순정 ECU" if relay == "STOCK" else "?"),
+             "E-stop " + ("풀림" if estop else "눌림/선 끊김" if estop is False else "?")]
+    if rc and rc[0]:
+        parts.append(("SwA 수동" if rc[2] > 1700 else "SwA Teensy") + f" (CH5 {rc[2]})")
+    else:
+        parts.append("수신기 신호 없음")
+    drive_txt.set_text("   ·   ".join(parts))
+    drive_txt.set_color("#ff6b5e" if estop is False else ACC if (relay == "DBW" and rc and rc[0] and rc[2] > 1700) else MUTED)
     if not t:
         return
     if view["zero"] is None:
@@ -261,7 +344,7 @@ def update(_):
 
 
 if args.shot:
-    time.sleep(2.5)
+    time.sleep(0.5 if args.replay else 2.5)
     update(0)
     fig.savefig(args.shot, dpi=80, facecolor=BG)
     stop.set()
