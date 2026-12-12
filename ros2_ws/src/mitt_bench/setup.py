@@ -30,6 +30,7 @@ setup(
             'map_quality = mitt_bench.map_quality:main',
             'slam_rehearsal = mitt_bench.slam_rehearsal:main',
             'odometry_rehearsal = mitt_bench.odometry_rehearsal:main',
+            'nav2_rehearsal = mitt_bench.nav2_rehearsal:main',
         ],
     },
 )

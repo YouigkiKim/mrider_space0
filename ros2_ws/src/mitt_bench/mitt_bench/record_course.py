@@ -7,9 +7,14 @@ vehicle really drove. Right panel: /map as SLAM builds it, with the path SLAM th
 panels use the same world window, so a wall in one sits where it sits in the other.
 
 usage: ros2 run mitt_bench record_course --ros-args -p out_dir:=<dir> [-p speedup:=2.0]
-           [-p title:='...'] [-p course:=<course.yaml>]
+           [-p title:='...'] [-p course:=<course.yaml>] [-p estimate:=SLAM|AMCL]
+           [-p goals:='x,y,yaw_deg;...']
 Runs until it is stopped (Ctrl-C / SIGINT). Writes <out_dir>/video.mp4 (H.264) and poses.csv
-(t, truth x y yaw, slam x y yaw; slam is map -> base_link).
+(t, truth x y yaw, slam x y yaw; slam is map -> base_link, whichever node publishes map -> odom).
+
+For Nav2 runs (nav2_rehearsal): `estimate` names what publishes map -> odom in the labels, `goals`
+are drawn as numbered markers on both panels, Nav2's global plan (/plan) is drawn on the map, and
+a line of text published on /mitt_bench/caption is shown at the top of the video.
 """
 
 import math
@@ -20,13 +25,14 @@ import threading
 
 from ament_index_python.packages import get_package_share_directory
 import cv2
-from nav_msgs.msg import OccupancyGrid
+from nav_msgs.msg import OccupancyGrid, Path
 import numpy as np
 from rcl_interfaces.msg import ParameterDescriptor
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from std_msgs.msg import String
 from tf2_ros import Buffer, TransformListener
 
 from mitt_bench import course as courselib
@@ -66,6 +72,9 @@ class RecordCourse(Node):
         self.out_dir = p('out_dir', 'course_run')
         self.speedup = float(p('speedup', 2.0))
         self.title = p('title', f'MRider twin - vehicle 2 - slam_toolbox mapping {self.course.name}')
+        self.estimate = p('estimate', 'SLAM')
+        self.goals = [tuple(float(v) for v in g.split(','))
+                      for g in str(p('goals', '')).split(';') if g.strip()]
         os.makedirs(self.out_dir, exist_ok=True)
 
         # world window: the course's walls plus a margin, at the panel's aspect ratio
@@ -94,6 +103,9 @@ class RecordCourse(Node):
                          durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.map_msg = None
         self.create_subscription(OccupancyGrid, '/map', self._on_map, qos)
+        self.plan, self.caption = [], ''
+        self.create_subscription(Path, '/plan', self._on_plan, 10)
+        self.create_subscription(String, '/mitt_bench/caption', self._on_caption, 10)
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, self)
 
@@ -129,6 +141,14 @@ class RecordCourse(Node):
         with self.lock:
             self.map_msg = msg
 
+    def _on_plan(self, msg):
+        with self.lock:
+            self.plan = [(q.pose.position.x, q.pose.position.y) for q in msg.poses]
+
+    def _on_caption(self, msg):
+        with self.lock:
+            self.caption = msg.data
+
     # -- drawing ----------------------------------------------------------------------------------
     def px(self, x, y):
         return (int(round(W / 2 + (x - self.cx) * self.scale)),
@@ -163,6 +183,17 @@ class RecordCourse(Node):
         rgt = self.px(x + 0.25 * math.cos(yaw - 2.5), y + 0.25 * math.sin(yaw - 2.5))
         cv2.fillPoly(img, [np.array([tip, l, rgt], np.int32)], colour, cv2.LINE_AA)
 
+    def _goals(self, img):
+        for n, (gx, gy, gyaw) in enumerate(self.goals, 1):
+            c = self.px(gx, gy)
+            cv2.circle(img, c, 15, (0, 200, 0), -1, cv2.LINE_AA)
+            cv2.circle(img, c, 15, (255, 255, 255), 2, cv2.LINE_AA)
+            h = math.radians(gyaw)
+            cv2.line(img, c, self.px(gx + 0.7 * math.cos(h), gy + 0.7 * math.sin(h)),
+                     (0, 200, 0), 3, cv2.LINE_AA)
+            cv2.putText(img, str(n), (c[0] - 7, c[1] + 7), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                        (255, 255, 255), 2, cv2.LINE_AA)
+
     @staticmethod
     def _text(img, s, org, scale=0.7, thick=2):
         cv2.putText(img, s, org, cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), thick, cv2.LINE_AA)
@@ -190,11 +221,17 @@ class RecordCourse(Node):
         with self.lock:
             cam = None if self.frame is None else self.frame.copy()
             msg = self.map_msg
+            plan, caption = list(self.plan), self.caption
         left = cam if cam is not None else np.full((H, W, 3), 60, np.uint8)
         right = self._map_panel(msg)
         if len(self.truth_path) > 1:
             cv2.polylines(left, [np.array([self.px(*q) for q in self.truth_path], np.int32)], False,
                           (0, 170, 255), 3, cv2.LINE_AA)
+        if len(plan) > 1:
+            cv2.polylines(right, [np.array([self.px(*q) for q in plan], np.int32)], False,
+                          (0, 200, 0), 2, cv2.LINE_AA)
+        self._goals(left)
+        self._goals(right)
         if len(self.slam_path) > 1:
             cv2.polylines(right, [np.array([self.px(*q) for q in self.slam_path], np.int32)], False,
                           (255, 140, 0), 3, cv2.LINE_AA)
@@ -205,11 +242,19 @@ class RecordCourse(Node):
         frame[BAND:BAND + H, W:] = right
         cv2.line(frame, (W, BAND), (W, BAND + H), (255, 255, 255), 2)
         self._text(frame, self.title, (16, 32), 0.8)
+        if caption:
+            (tw, th), _ = cv2.getTextSize(caption, cv2.FONT_HERSHEY_SIMPLEX, 0.8, 2)
+            cv2.rectangle(frame, (8, BAND + 8), (24 + tw, BAND + 24 + th), (0, 0, 0), -1)
+            self._text(frame, caption, (16, BAND + 16 + th), 0.8)
         self._text(frame, f'{self.speedup:g}x   sim t = {t - self.rows[0][0]:5.1f} s', (2 * W - 330, 32))
         self._text(frame, 'Gazebo, top view: the path the car really drove', (16, H + BAND + 32))
-        err = '' if sx is None else f'   SLAM pose error {math.hypot(sx - x, sy - y) * 100:4.1f} cm'
-        self._text(frame, 'slam_toolbox map, live: the path SLAM thinks it drove' + err,
-                   (W + 16, H + BAND + 32))
+        err = '' if sx is None else \
+            f'   {self.estimate} pose error {math.hypot(sx - x, sy - y) * 100:4.1f} cm'
+        if self.estimate == 'SLAM':
+            label = 'slam_toolbox map, live: the path SLAM thinks it drove'
+        else:
+            label = f'saved map, Nav2 plan (green), {self.estimate} path'
+        self._text(frame, label + err, (W + 16, H + BAND + 32))
         if self.writer is None:
             path = os.path.join(self.out_dir, 'video.mp4')
             for code in ('avc1', 'mp4v'):
