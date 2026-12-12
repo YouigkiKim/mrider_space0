@@ -265,7 +265,7 @@ def main(argv=None):
             time.sleep(3)
         # AMCL's lifecycle can hang at "Configuring amcl": the reply to the lifecycle manager's
         # change_state is lost ("failed to send response to /amcl/change_state (timeout)") and
-        # the manager waits for it forever. Seen in 1 run of 5 on 2026-12-12. Start it again, and
+        # the manager waits for it forever. Seen in 2 runs of 7 on 2026-12-12. Start it again, and
         # count how often that was needed.
         restarts = 0
         while True:

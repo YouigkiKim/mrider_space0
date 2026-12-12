@@ -1,4 +1,4 @@
-"""Nav2 목표 리허설 그림: 저장한 지도 위의 실제 경로·AMCL 경로·목표·멈춘 자리, 그리고 목표마다 남은 거리.
+"""Nav2 목표 리허설 그림: 저장한 지도 위의 실제 경로·AMCL 경로·목표·멈춘 자리, 그리고 목표까지 남은 거리.
 
 사용법 (저장소 루트에서, ROS 환경 없이 실행 가능):
 
@@ -36,6 +36,14 @@ map_yaml, top, out = sys.argv[1:4]
 runs = ([top] if os.path.exists(os.path.join(top, 'summary.yaml')) else
         [os.path.join(top, d) for d in sorted(os.listdir(top))
          if os.path.exists(os.path.join(top, d, 'summary.yaml'))])
+
+
+def _tolerance(run):
+    with open(os.path.join(run, 'summary.yaml')) as fh:
+        return yaml.safe_load(fh)['goal_checker'].get('xy_goal_tolerance') or 0.0
+
+
+runs.sort(key=_tolerance, reverse=True)          # the committed setting (largest) first
 img, res, ox, oy = Q.load_map(map_yaml)
 h, w = img.shape
 shade = np.where(Q.occupied(img), 0.0, np.where(img > 250, 1.0, 0.85))
@@ -77,20 +85,18 @@ for (ax, bx), run in zip(axes, runs):
     x = np.arange(len(legs))
     at = [100 * g.get('at_result', {}).get('goal_error_m', np.nan) for g in legs]
     stop = [100 * g.get('goal_error_m', np.nan) for g in legs]
-    near = [100 * g.get('closest_m', np.nan) for g in legs]
-    bx.bar(x - 0.27, near, 0.27, color='#9CA3AF', label='가장 가까이 간 거리')
-    bx.bar(x, at, 0.27, color='#0A84C8', label='도착 판정 순간')
-    bx.bar(x + 0.27, stop, 0.27, color='#C00000', label='멈춘 자리')
-    bx.axhline(100 * tol, color='black', lw=1.2, ls=(0, (5, 3)))
-    bx.text(len(legs) - 0.5, 100 * tol + 2, f'허용 {tol * 100:.0f} cm', ha='right', va='bottom',
-            fontsize=10)
+    bx.bar(x - 0.2, at, 0.4, color='#0A84C8', label='도착 판정 순간')
+    bx.bar(x + 0.2, stop, 0.4, color='#C00000', label='멈춘 자리')
+    bx.axhline(100 * tol, color='black', lw=1.2, ls=(0, (5, 3)), label=f'허용 오차 {tol * 100:.0f} cm')
+    bx.set_ylim(0, 100 * tol * 1.3)
     bx.set_xticks(x, [f"{i}\n{'성공' if g['status'] == 'SUCCEEDED' else g['status']}"
                       for i, g in enumerate(legs, 1)])
     bx.set_ylabel('목표까지 거리 [cm]')
     bx.set_xlabel('목표')
     bx.set_title('목표까지 남은 거리 (Gazebo 정답 기준)', fontsize=11.5)
     bx.grid(axis='y', color='#E5E7EB', lw=0.8)
-    bx.legend(frameon=False, prop={'weight': 'bold', 'size': 9.5}, loc='upper left')
+    bx.legend(loc='upper center', bbox_to_anchor=(0.5, -0.2), ncol=3, frameon=False,
+              prop={'weight': 'bold', 'size': 9.5})
 
 with open(os.path.join(runs[0], 'summary.yaml')) as fh:
     s0 = yaml.safe_load(fh)
