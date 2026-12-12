@@ -45,6 +45,21 @@ from mitt_bench.slam_rehearsal import _start, _stop
 STATUS = {4: 'SUCCEEDED', 5: 'CANCELED', 6: 'ABORTED'}
 
 
+def _lifecycle_active(node, env, timeout):
+    """True once `ros2 lifecycle get <node>` says active, polled for up to `timeout` seconds."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            r = subprocess.run(['ros2', 'lifecycle', 'get', node], env=env, capture_output=True,
+                               text=True, timeout=15)
+            if r.stdout.startswith('active'):
+                return True
+        except subprocess.TimeoutExpired:
+            pass
+        time.sleep(2)
+    return False
+
+
 def _set_goal_checker(xy, yaw, env, log):
     """Set the goal checker's tolerances on the running controller_server; return what it holds."""
     held = {}
@@ -138,6 +153,9 @@ def _run_goals(goals, vehicle, course, goal_timeout, log, tolerances=(None, None
                 break
         say(f'initial pose {x:.2f} {y:.2f} {math.degrees(yaw):.0f} deg'
             f' ({"AMCL answered" if amcl_seen else "no /amcl_pose yet"})')
+        # Nav2 finishes activating only once map -> odom exists, i.e. after the initial pose
+        if not _lifecycle_active('/bt_navigator', dict(os.environ), 60.0):
+            say('bt_navigator is not active: goals will be rejected')
         spin_for(3.0)
 
         for i, g in enumerate(goals, 1):
@@ -234,6 +252,7 @@ def main(argv=None):
     log = open(os.path.join(out, 'run.log'), 'w')
     procs = []
     legs, checker = [], {}
+    restarts = 0
     try:
         procs.append(_start(['ros2', 'launch', 'mitt_bringup', 'sim.launch.py',
                              f'vehicle:={args.vehicle}', 'world:=loop_course.sdf',
@@ -244,9 +263,24 @@ def main(argv=None):
                 print(f'the twin did not come up; see {out}/run.log')
                 return 1
             time.sleep(3)
-        procs.append(_start(['ros2', 'launch', 'mitt_navigation', 'localization.launch.py',
-                             f'map:={map_yaml}'], log, env))
-        time.sleep(8)
+        # AMCL's lifecycle can hang at "Configuring amcl": the reply to the lifecycle manager's
+        # change_state is lost ("failed to send response to /amcl/change_state (timeout)") and
+        # the manager waits for it forever. Seen in 1 run of 5 on 2026-12-12. Start it again, and
+        # count how often that was needed.
+        restarts = 0
+        while True:
+            loc = _start(['ros2', 'launch', 'mitt_navigation', 'localization.launch.py',
+                          f'map:={map_yaml}'], log, env)
+            if _lifecycle_active('/amcl', env, 30.0):
+                break
+            log.write('[nav2_rehearsal] AMCL not active after 30 s: restarting localization\n')
+            _stop(loc)
+            restarts += 1
+            if restarts > 3:
+                print(f'AMCL never became active; see {out}/run.log')
+                return 1
+        procs.append(loc)
+        time.sleep(3)
         goal_marks = ';'.join(f"{g['x']},{g['y']},{g['yaw_deg']}" for g in goals)
         procs.append(_start(['ros2', 'run', 'mitt_bench', 'record_course', '--ros-args',
                              '-p', f'out_dir:={rec_dir}', '-p', f'speedup:={float(args.speedup)}',
@@ -277,6 +311,7 @@ def main(argv=None):
         'map': os.path.basename(map_yaml),
         'planner_radius_m': round(radius, 3),
         'goal_checker': checker,
+        'localization_restarts': restarts,
         'goals_sent': len(goals),
         'goals_succeeded': sum(g['status'] == 'SUCCEEDED' for g in legs),
         'passed': passed,
