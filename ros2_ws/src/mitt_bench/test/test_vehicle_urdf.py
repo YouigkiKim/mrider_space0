@@ -73,3 +73,37 @@ def test_vehicle_2_runs_on_its_measured_numbers_not_the_estimates():
     for key in overridden:
         assert got[key] == pytest.approx(measured[key], abs=1e-6)
         assert got[key] != pytest.approx(estimates[key], abs=1e-6), f'{key} is still the estimate'
+
+
+def _controller_params(share, vehicle):
+    """The ackermann_steering_controller parameters the launch files hand to that vehicle."""
+    import sys
+    sys.path.insert(0, os.path.join(share, 'config'))
+    import vehicle_config as vc
+
+    try:
+        ctrl = os.path.join(get_package_share_directory('mitt_control'), 'config',
+                            'mitt_controllers.yaml')
+    except PackageNotFoundError:
+        pytest.skip('mitt_control is not installed')
+    with open(vc.controllers_for(vehicle, share, ctrl)) as fh:
+        return yaml.safe_load(fh)['ackermann_steering_controller']['ros__parameters']
+
+
+@pytest.mark.parametrize('vehicle', VEHICLES)
+def test_controller_and_urdf_agree_on_the_geometry(vehicle):
+    """mitt_controllers.yaml says 'mitt_bringup checks the two agree at launch'; nothing did.
+
+    The controller computes odometry and steering from its own copy of five numbers. If they drift
+    from the URDF the twin simulates, odometry is wrong in the twin and nowhere does it complain.
+    """
+    share = _share()
+    urdf = vehicle_geometry(_expand(share, vehicle))
+    ctrl = _controller_params(share, vehicle)
+    pairs = {'wheelbase': ('wheelbase',),
+             'track_width': ('front_wheel_track', 'rear_wheel_track'),
+             'wheel_radius': ('front_wheels_radius', 'rear_wheels_radius')}
+    for key, names in pairs.items():
+        for name in names:
+            assert ctrl[name] == pytest.approx(urdf[key], abs=1e-6), \
+                f'vehicle {vehicle}: controller {name} {ctrl[name]} but URDF {key} {urdf[key]}'

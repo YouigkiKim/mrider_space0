@@ -118,17 +118,29 @@ def test_installed_course_closes_a_30_m_loop_vehicle_2_can_drive():
         f"footprint comes within {r['clearance']:.2f} m of a wall at {r['tightest_pose']}"
 
 
-def test_installed_world_and_map_are_generated_from_the_course_as_it_is():
-    yaml_path = _installed('config', 'courses', 'loop_course.yaml')
+@pytest.mark.parametrize('name', ['loop_course', 'test_track'])
+def test_installed_world_and_map_are_generated_from_the_course_as_it_is(name):
+    yaml_path = _installed('config', 'courses', f'{name}.yaml')
     course = C.Course.load(yaml_path)
-    with open(_installed('worlds', 'loop_course.sdf')) as fh:
+    with open(_installed('worlds', f'{name}.sdf')) as fh:
         assert fh.read() == course.to_sdf(yaml_path), \
-            'loop_course.sdf is stale: regenerate it with `ros2 run mitt_bench make_course`'
-    pgm, meta = course.to_map('loop_course_map.pgm')
-    with open(_installed('config', 'courses', 'loop_course_map.pgm'), 'rb') as fh:
-        assert fh.read() == pgm, 'loop_course_map.pgm is stale: regenerate it'
-    with open(_installed('config', 'courses', 'loop_course_map.yaml')) as fh:
-        assert fh.read() == meta, 'loop_course_map.yaml is stale: regenerate it'
+            f'{name}.sdf is stale: regenerate it with `ros2 run mitt_bench make_course`'
+    pgm, meta = course.to_map(f'{name}_map.pgm')
+    with open(_installed('config', 'courses', f'{name}_map.pgm'), 'rb') as fh:
+        assert fh.read() == pgm, f'{name}_map.pgm is stale: regenerate it'
+    with open(_installed('config', 'courses', f'{name}_map.yaml')) as fh:
+        assert fh.read() == meta, f'{name}_map.yaml is stale: regenerate it'
+
+
+def test_test_track_has_the_20_m_straight_and_a_figure8_vehicle_2_can_drive():
+    course = C.Course.load(_installed('config', 'courses', 'test_track.yaml'))
+    footprint, radius = C.vehicle_numbers(2)
+    walls = course.walls()
+    straight = C.straight_path(-13.0, -0.75, 0.0, 23.0)            # 20 m and the run-out
+    figure8 = C.figure8_path(0.0, -0.75, math.pi / 2, radius)        # odometry_rehearsal's spawns
+    for path in (straight, figure8):
+        gap, where = C.clearance(path, footprint, walls)
+        assert gap >= C.CLEARANCE_MARGIN, f'footprint {gap:.2f} m from a wall at {where}'
 
 
 def test_installed_world_has_what_the_twin_needs():
