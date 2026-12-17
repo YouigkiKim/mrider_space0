@@ -9,9 +9,10 @@
 // from a timer interrupt. The watchdog is fed only at the end of a complete tick (safety.md §2
 // row 8), so a hang anywhere stops the feeding.
 //
-// STAGE 1 (06 §8 "skeleton"): pin 13 toggles once per 4.8 ms tick (~104 Hz), pins 2 and 3 sit at
-// the neutral pulse (1500 us, 50 Hz), pin 21 stays LOW (STOCK), the watchdog is fed every tick.
-// No sensors, no micro-ROS yet.
+// STAGE 2 (06 §8 "same as Stage 0"): every 4.8 ms tick reads the steering angle (AS5600) and the
+// drive encoder and /mitt/dbw/status goes out over micro-ROS (ROS domain 10 + N); pin 13 toggles
+// once per tick (~104 Hz), pins 2 and 3 sit at the neutral pulse (1500 us, 50 Hz), pin 21 stays
+// LOW (STOCK), the watchdog is fed every tick. Nothing is driven yet.
 
 // <Arduino.h> directly (06 §1 rule 3): the Teensy core declares setup() and loop() extern "C"
 // (cores/teensy4/wiring.h) and its main() calls them by those names. Without the declaration

@@ -24,9 +24,8 @@
 // watch counts N, M, K, K_run, u_noresp, a_max, u_static, ...) are added by the stage that
 // uses them (06 §8), once they are chosen. They are never invented here.
 //
-// Vehicle constants (k, c_L, c_R, meters_per_tick, kDriveTicksSign) do not belong here: they go
-// in config/vehicle_config.h (06 §3, added in stage 2), which only src/app/ and
-// src/uros_echo.cpp include.
+// Vehicle constants (k, c_L, c_R, meters_per_tick, kDriveTicksSign) do not belong here: they are
+// in config/vehicle_config.h (06 §3), which only src/app/ and src/uros_echo.cpp include.
 //
 // Plain C++ without Arduino: core includes this file and is built on the PC (06 §7).
 
@@ -86,10 +85,17 @@ constexpr uint32_t kAngleI2cHz = 100000;  // [SPEC] §3.1: ~1 m of cable, "Run i
                                           //   400" (03-electrical.md §3.5.2, boards.md J3)
 constexpr uint32_t kI2cStuckUs = 10000;   // [POLICY] §3.2, §4.1: with the stock Wire, a read that
                                           //   takes longer than 10 ms means a stuck bus
-constexpr uint32_t kUsbFrameMaxBytes = 2 * 512 + 8;  // [POLICY] §9.1: one XRCE frame, MTU 512 B
-                                                     //   with every byte escaped, plus framing
-// Session creation (1 attempt x 20 ms, §3.2) is set by micro-ROS build options in
-// microros/colcon.meta (06 §8 stage 2), not by constants here.
+constexpr uint32_t kXrceMtuBytes = 512;   // [SPEC] §9.1: XRCE custom transport MTU, the default
+                                          //   of the micro_ros_arduino v2.0.8-humble build;
+                                          //   src/uros/transport.cpp checks the built library
+constexpr uint32_t kUsbFrameMaxBytes = 2 * kXrceMtuBytes + 8;  // [POLICY] §9.1: one XRCE frame
+                                                               //   with every byte escaped, plus
+                                                               //   framing
+// Session creation (§3.2): one attempt, waiting at most 20 ms for the agent (library default
+// 10 x 1000 ms). These are micro-ROS build options in microros/colcon.meta (06 §8 stage 2),
+// compiled into lib/micro_ros_arduino; src/uros/session.cpp stops the build when they differ.
+constexpr int kSessionCreateAttempts = 1;     // [POLICY] §3.2
+constexpr int kSessionCreateIntervalMs = 20;  // [POLICY] §3.2
 
 // ---- 04 §4.1 AngleCheck ----------------------------------------------------------------------
 constexpr float kAngleMaxRateDegPerS = 600.0f;  // [POLICY] change between samples <= 600 deg/s x
@@ -101,6 +107,10 @@ constexpr uint32_t kAngleBusRestMs = 100;       // [POLICY] no AS5600 reads for 
                                                 //   stuck bus (short failures do not rest)
 constexpr float kAngleReferenceDeg = 1.0f;      // [POLICY] back from a magnet, range or rate fault
                                                 //   more than 1 deg from the reference: latch
+constexpr uint8_t kAs5600Address = 0x36;        // [SPEC] AS5600 7-bit I2C address (datasheet;
+                                                //   Stage 0 hal.cpp, bench as5600_check)
+constexpr uint16_t kAs5600Counts = 4096;        // [SPEC] 12-bit RAW ANGLE: one turn = 4096
+                                                //   counts, differences wrap into -2048..2047
 
 // ---- 04 §4.2 RcInput (FS-iA6B i-BUS on Serial3) ----------------------------------------------
 constexpr uint32_t kIbusBaud = 115200;         // [SPEC] 8N1, not inverted (04-firmware.md §4.5)
@@ -219,11 +229,13 @@ static_assert(1000000.0f / kPwmFrameHz > kPulseMaxUs,
 
 // ---- 04 §9.1 micro-ROS session ---------------------------------------------------------------
 constexpr uint32_t kPingPeriodWaitingMs = 500;     // [POLICY] WAITING_AGENT: ping every 500 ms,
-constexpr int kPingTimeoutWaitingMs = 3;           // [POLICY]   waiting at most 3 ms (§3.2)
+constexpr int kPingTimeoutWaitingMs = 3;           // [POLICY]   timeout 3 ms (§3.2; the library
+                                                   //   may wait ~2 x 3 + 1 ms, uros/session.h)
 constexpr uint32_t kPingPeriodConnectedMs = 1000;  // [POLICY] CONNECTED: ping every 1 s,
 constexpr int kPingTimeoutConnectedMs = 10;        // [POLICY]   at most 10 ms (MS10);
 constexpr uint8_t kPingFailLimit = 3;              // [POLICY]   3 failures in a row: drop
 constexpr int kEntityTimeoutMs = 20;               // [POLICY] one entity per loop pass, <= 20 ms
+                                                   //   per XRCE request (a publisher is 3)
 constexpr int kFirstSyncTimeoutMs = 20;            // [POLICY] first time sync (last CREATING
 constexpr uint8_t kFirstSyncTries = 3;             // [POLICY]   step): 20 ms, up to 3 tries
 constexpr uint32_t kSyncPeriodMs = 10000;          // [POLICY] periodic sync every 10 s,
@@ -250,6 +262,10 @@ constexpr uint32_t kZeroStableMs = 500;   // [POLICY] zero accepted only if the 
 constexpr float kZeroStableDeg = 0.2f;    // [POLICY]   stable 0.5 s within the counts of 0.2 deg
 constexpr float kZeroEndCheckDeg = 0.5f;  // [POLICY] end check: both ends within 0.5 deg of
                                           //   c_L and c_R (§4.1, §9.2)
+// The c0 record in EEPROM keeps the Stage 0 format, so the c0 saved by Stage 0 firmware is read as
+// is (06 §8): { uint32 magic, uint16 c0, uint16 ~c0 } at this address (core/calibration/c0_record).
+constexpr int kC0RecordAddress = 0;               // [POLICY] Stage 0 src/calibration.cpp kAddr
+constexpr uint32_t kC0RecordMagic = 0x4D445A30u;  // [POLICY] "MDZ0", Stage 0 kMagic
 
 // ---- 04 §9.3 gain defaults [TUNE] and write limits [POLICY] ---------------------------------
 // Added with the steering (stage 4) and drive (stage 5) controllers (06 §8).
