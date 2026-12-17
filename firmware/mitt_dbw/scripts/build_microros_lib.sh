@@ -11,7 +11,11 @@
 #   builder image pinned by digest.
 #
 # Re-run it whenever ros2_ws/src/mitt_msgs or microros/colcon.meta changes. The output is a
-# build artifact (git-ignored); BUILD_INFO.txt inside it records exactly what went in.
+# build artifact (git-ignored). BUILD_INFO.txt inside it records what went in, including the
+# commit of every package the builder cloned. Those are NOT pinned by the tag or the image: the
+# builder clones the humble branch heads on every run, so a later rebuild of the same commit can
+# link different micro-ROS code (2026-11-12 vs 2026-12-17: 8 packages, rmw-microxrcedds among
+# them). Keep the "packages sha256" line with every measurement record.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"   # firmware/mitt_dbw
@@ -48,6 +52,7 @@ docker run --rm -v "$SRC":/project --entrypoint chown "$IMAGE" -R "$(id -u):$(id
 
 [ -f "$SRC/src/imxrt1062/fpv5-d16-hard/libmicroros.a" ] || { echo "build produced no library"; exit 1; }
 [ -f "$SRC/src/mitt_msgs/msg/dbw_status.h" ] || { echo "mitt_msgs missing from the build"; exit 1; }
+[ -s "$SRC/built_packages" ] || { echo "build produced no built_packages"; exit 1; }
 
 echo "== install to lib/micro_ros_arduino"
 rm -rf "$OUT"
@@ -58,6 +63,9 @@ rsync -a --exclude .git --exclude extras --exclude examples --exclude .github "$
   echo "builder $IMAGE"
   echo "colcon.meta sha256 $(sha256sum "$HERE/microros/colcon.meta" | cut -d' ' -f1)"
   echo "mitt_msgs from ros2_ws/src/mitt_msgs @ repo commit $(git -C "$REPO" rev-parse --short HEAD)$(git -C "$REPO" diff --quiet -- ros2_ws/src/mitt_msgs || echo ' (+uncommitted changes)')"
+  echo "packages sha256 $(sed '/^$/d' "$SRC/built_packages" | sort | sha256sum | cut -d' ' -f1)"
+  echo "packages cloned by the builder (humble branch heads at build time, not pinned):"
+  sed '/^$/d' "$SRC/built_packages" | sort | sed 's/^/  /'
   echo "built $(date -Iseconds) on $(hostname)"
 } > "$OUT/BUILD_INFO.txt"
 cat "$OUT/BUILD_INFO.txt"
