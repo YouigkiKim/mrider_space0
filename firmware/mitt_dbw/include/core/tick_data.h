@@ -5,10 +5,12 @@
 //   TickInputs -> core::DbwLogic::Update() -> TickOutputs
 // and once at boot (BootInputs, 04 §2 step 5). Each field comes with the stage that reads or
 // fills it (06 §8). Stage 2 reads the AS5600 and the drive encoder and fills the status report;
-// the output is still the safe output.
+// stage 3 adds the E-stop sense pin, the i-BUS bytes and the session state (the stop and arm
+// path). The command sample comes with stage 5.
 
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <optional>
@@ -29,14 +31,27 @@ struct AngleSample {
   static AngleSample Skipped() { return AngleSample{}; }
 };
 
-// Step 1: what the tick read. The E-stop, i-BUS, command and link fields come with the stages
-// that read them (06 §5.2).
+// Bytes a hal port hands to core without a copy (06 §4.3): the i-BUS bytes that arrived since
+// the previous tick (hal::IbusPort::Drain()). Valid only during the DbwLogic::Update() call it is
+// passed to.
+struct ByteSpan {
+  const uint8_t* data = nullptr;
+  size_t size = 0;
+};
+
+// Step 1: what the tick read (06 §5.2). The command sample comes with stage 5.
+// The defaults are the safe side: E-stop pressed, no RC bytes, no session.
 struct TickInputs {
   uint64_t now_us = 0;               // 64-bit time since boot (TickClock::Now), taken just
                                      // before the AS5600 read: the sample time of `angle`
   uint32_t dt_us = config::kTickUs;  // real time since the previous tick, clamped to 4-50 ms
   AngleSample angle;                 // Skipped() while DbwLogic::AngleReadAllowed() is false
   int32_t wheel_ticks = 0;           // drive encoder x4 count as read, without the sign
+  bool estop_high = false;           // pin 20: HIGH = released; LOW = pressed or the wire off
+                                     // (04 §4.3)
+  ByteSpan ibus;                     // i-BUS bytes (Serial3) that arrived since the last tick
+  bool link_up = false;              // micro-ROS session connected (uros::Session::connected()):
+                                     // arm condition and stop condition S1 (04 §5.1, §5.2)
 };
 
 // One pulse line: pin 2 (steering) or pin 3 (drive).
@@ -75,13 +90,17 @@ struct StatusReport {
 
 // Steps 2-5 result.
 struct TickOutputs {
-  ActuatorOut actuator;  // stage 2: always the default, the safe output
-  StatusReport status;
+  ActuatorOut actuator;  // OutputArbiter (04 §8)
+  StatusReport status;   // StatusBuilder (04 §9.4)
 };
 
-// Boot step 5 (04 §2): what DbwLogic::Begin() starts from. The E-stop pin joins in stage 3.
+// Boot steps 5-6 (04 §2): what DbwLogic::Begin() starts from.
 struct BootInputs {
   std::optional<uint16_t> c0;  // stored zero; nullopt = no valid record = "not calibrated"
+  // Pin 20 at boot (04 §2 step 6, §4.3). HIGH: the MDDS30 may have powered up before the
+  // firmware wrote any pulse, so EstopSense starts in HOLDOFF with the driver-zero suspicion
+  // (Z1) set. The default is that safe side, for a caller that does not read the pin.
+  bool estop_high = true;
 };
 
 }  // namespace mitt::core

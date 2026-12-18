@@ -104,6 +104,7 @@ AngleOut AngleCheck::Update(const AngleSample& sample, uint64_t now_us, uint32_t
 
   AngleOut out;
   out.ok = ok_;
+  out.value_fault = fault == Fault::kValue;
   if (reading && geometry_.has_c0) {
     out.angle_rad = RawToDeg(geometry_, sample.raw) * kRadPerDeg;
   } else if (has_last_good_ && geometry_.has_c0) {

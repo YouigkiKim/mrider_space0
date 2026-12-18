@@ -9,6 +9,12 @@
 
 namespace mitt::hal {
 
+// The Teensy 4 pull-down is ~100 k; the divider drives the pin far harder when the E-stop is
+// released, so the pull-down only decides the level when nothing drives it (pressed, wire off).
+void EstopPin::Begin() { pinMode(config::kPinEstopSense, INPUT_PULLDOWN); }
+
+bool EstopPin::Read() const { return digitalReadFast(config::kPinEstopSense) != 0; }
+
 void RelayGate::BeginLow() {
   // The output latch is set LOW before the pin becomes an output, so the pin never drives HIGH,
   // not even for an instant. Until then the relay board's pull-down holds the gate LOW (04 §2).

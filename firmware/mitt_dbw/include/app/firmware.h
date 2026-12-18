@@ -6,12 +6,16 @@
 // The only global object of ours (src/main.cpp). Its constructor only stores values; hardware is
 // touched in Setup() (06 §1 rule 7). One exception: the QuadEncoder inside DriveEncoder (see
 // hal/drive_encoder.h).
+// It implements uros::ZeroHandler (06 §4.1, §5.5): the zero service callback reaches the
+// decisions (core::DbwLogic) and the EEPROM (hal::C0Store) only through OnZeroRequest().
 //
-// STAGE 2 (06 §8 "same as Stage 0"): it reads the AS5600 and the drive encoder every tick,
-// judges them (core::DbwLogic: AngleCheck, WheelSpeed, StatusBuilder) and publishes
-// /mitt/dbw/status over micro-ROS in ROS domain 10 + N. The output is still the safe output: both
-// pulses neutral, gate LOW. RC, E-stop sense, the zero service, parameters, commands and the IMU
-// join in later stages (06 §8 rules between stages).
+// STAGE 3 (06 §8 "stop and arm path"): every tick reads the AS5600, the drive encoder, the
+// E-stop sense (pin 20) and the i-BUS bytes (Serial3), and core::DbwLogic runs the input blocks,
+// the Supervisor and the OutputArbiter. The relay gate (pin 21) goes HIGH only by an RC arm (SwC
+// KILL -> MANUAL); there is no controller yet, so the pulses are the neutral constant or a
+// computed 1500 us. /mitt/dbw/status goes out over micro-ROS in ROS domain 10 + N, and the zero
+// service /mitt/dbw/zero_steering saves c0. Commands, parameters and the IMU come in later
+// stages (06 §8 rules between stages).
 
 #pragma once
 
@@ -25,14 +29,16 @@
 #include "hal/drive_encoder.h"
 #include "hal/gpio.h"
 #include "hal/i2c_bus.h"
+#include "hal/ibus_port.h"
 #include "hal/pwm_out.h"
 #include "hal/watchdog.h"
 #include "uros/dbw_node.h"
+#include "uros/handlers.h"
 #include "uros/session.h"
 
 namespace mitt::app {
 
-class Firmware final {
+class Firmware final : public uros::ZeroHandler {
  public:
   Firmware();  // stores values only; the vehicle constants come from config/vehicle_config.h
 
@@ -41,6 +47,11 @@ class Firmware final {
 
  private:
   void Tick(uint64_t now_us);  // 04 §3 steps 1-7
+
+  // uros::ZeroHandler, called by DbwNode's service callback inside session_.Step() (06 §5.5).
+  // Private: nothing else may start an EEPROM write.
+  uros::ZeroReply OnZeroRequest() override;
+  void AfterEepromWrite();  // 04 §9.2: what an EEPROM write with interrupts off leaves behind
 
   core::TickClock tick_clock_;
   core::DbwLogic logic_;
@@ -53,9 +64,11 @@ class Firmware final {
   hal::I2cBus angle_bus_;  // Wire, pins 18 and 19
   hal::As5600 as5600_;
   hal::DriveEncoder encoder_;
+  hal::EstopPin estop_pin_;  // pin 20
+  hal::IbusPort ibus_port_;  // Serial3, RX pin 15
   hal::C0Store c0_store_;
 
-  uros::DbwNode node_;
+  uros::DbwNode node_;     // keeps a reference to this object as its ZeroHandler
   uros::Session session_;  // after node_: it keeps a reference to it
 };
 

@@ -5,13 +5,21 @@
 
 #include <mitt_msgs/msg/dbw_status.h>
 #include <rcl/rcl.h>
+#include <rcl/service.h>
+#include <rclc/executor.h>
 #include <rclc/rclc.h>
+#include <rmw_microros/rmw_microros.h>
+#include <rmw_microxrcedds_c/config.h>
+#include <std_srvs/srv/trigger.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "config/mitt_config.h"
+#include "core/calibration/zero_gate.h"
 #include "core/link/stamp_clock.h"
 #include "core/tick_data.h"
 #include "core/types.h"
+#include "uros/handlers.h"
 
 namespace mitt::uros {
 namespace {
@@ -43,7 +51,18 @@ static_assert(Same(mitt_msgs__msg__DbwStatus__FAULT_RC_LOSS, core::kFaultRcLoss)
 static_assert(Same(mitt_msgs__msg__DbwStatus__FAULT_OVER_CURRENT, core::kFaultOverCurrent),
               "FAULT_OVER_CURRENT");
 
+// Every service the node will have must fit the library: the zero service now, the parameter
+// server's five from stage 4 on (04 §9.2). lib/ is git-ignored, so a library built with fewer
+// would still link and the later services would fail at run time: stop the build instead.
+static_assert(RMW_UXRCE_MAX_SERVICES >= config::kServicesMax,
+              "lib/micro_ros_arduino has room for fewer services than the node needs: check "
+              "RMW_UXRCE_MAX_SERVICES in microros/colcon.meta, then run "
+              "./scripts/build_microros_lib.sh (04 §9.2)");
+
 constexpr int64_t kNsPerS = 1000000000;
+
+// The saved reply's tail: the laptop's calibration file must hold the firmware's c0 (04 §4.1).
+constexpr char kSavedHint[] = "; record it in config/calibration/steering.yaml";
 
 void ToTime(int64_t ns, builtin_interfaces__msg__Time* t) {
   if (ns < 0) ns = 0;  // not a session time; cannot happen once synced
@@ -51,11 +70,37 @@ void ToTime(int64_t ns, builtin_interfaces__msg__Time* t) {
   t->nanosec = static_cast<uint32_t>(ns % kNsPerS);
 }
 
+// Appends text to the NUL-terminated buf of cap bytes, whose text is len long; cuts it short
+// rather than overflow. Returns the new length. No printf: nothing here may allocate.
+size_t Append(char* buf, size_t cap, size_t len, const char* text) {
+  while (*text != '\0' && len + 1 < cap) buf[len++] = *text++;
+  buf[len] = '\0';
+  return len;
+}
+
+size_t AppendUnsigned(char* buf, size_t cap, size_t len, uint32_t value) {
+  char digits[10];  // 4294967295
+  size_t n = 0;
+  do {
+    digits[n++] = static_cast<char>('0' + value % 10u);
+    value /= 10u;
+  } while (value != 0u);
+  while (n > 0 && len + 1 < cap) buf[len++] = digits[--n];
+  buf[len] = '\0';
+  return len;
+}
+
 }  // namespace
 
 void DbwNode::Begin(core::StampClock& stamps) {
   stamps_ = &stamps;
   status_msg_ = mitt_msgs__msg__DbwStatus{};  // plain fields only: all zero is a valid message
+  zero_req_ = std_srvs__srv__Trigger_Request{};
+  zero_res_ = std_srvs__srv__Trigger_Response{};
+  zero_text_[0] = '\0';
+  zero_res_.message.data = zero_text_;  // the reply text never leaves this buffer
+  zero_res_.message.size = 0;
+  zero_res_.message.capacity = kZeroTextBytes;
 }
 
 bool DbwNode::CreateStep(uint8_t step, rclc_support_t& support) {
@@ -68,14 +113,32 @@ bool DbwNode::CreateStep(uint8_t step, rclc_support_t& support) {
                        &status_pub_, &node_, ROSIDL_GET_MSG_TYPE_SUPPORT(mitt_msgs, msg, DbwStatus),
                        config::kTopicStatus) == RCL_RET_OK;
       return status_ok_;
+    case 2:
+      // Reliable, like Stage 0's: a lost reply would leave the caller guessing whether c0 was
+      // saved. The reply wait is bounded right away (see the header).
+      zero_ok_ = rclc_service_init_default(&zero_srv_, &node_,
+                                           ROSIDL_GET_SRV_TYPE_SUPPORT(std_srvs, srv, Trigger),
+                                           config::kServiceZero) == RCL_RET_OK;
+      return zero_ok_ &&
+             rmw_uros_set_service_session_timeout(rcl_service_get_rmw_handle(&zero_srv_),
+                                                  config::kServiceReplyTimeoutMs) == RMW_RET_OK;
     default:
       return false;
   }
 }
 
+bool DbwNode::AddToExecutor(rclc_executor_t& executor) {
+  return zero_ok_ &&
+         rclc_executor_add_service_with_context(&executor, &zero_srv_, &zero_req_, &zero_res_,
+                                                &DbwNode::OnZero, this) == RCL_RET_OK;
+}
+
 void DbwNode::Destroy() {
+  // Reverse of creation; the executor that held the service is already finished (Session).
+  if (zero_ok_) Ignore(rcl_service_fini(&zero_srv_, &node_));
   if (status_ok_) Ignore(rcl_publisher_fini(&status_pub_, &node_));
   if (node_ok_) Ignore(rcl_node_fini(&node_));
+  zero_ok_ = false;
   status_ok_ = false;
   node_ok_ = false;
   link_up_ = false;
@@ -91,6 +154,32 @@ void DbwNode::PublishStatus(const core::StatusReport& report) {
   status_msg_.mode = static_cast<uint8_t>(report.mode);
   status_msg_.faults = report.faults;
   Ignore(rcl_publish(&status_pub_, &status_msg_, nullptr));  // best-effort: never waits
+}
+
+// The executor (Session's spin) calls this with the request taken and then sends the response;
+// the reply wait is the 10 ms set at creation.
+void DbwNode::OnZero(const void* /*request*/, void* response, void* context) {
+  DbwNode& self = *static_cast<DbwNode*>(context);
+  const ZeroReply reply = self.handler_.OnZeroRequest();
+  self.FillZeroResponse(reply, *static_cast<std_srvs__srv__Trigger_Response*>(response));
+}
+
+void DbwNode::FillZeroResponse(const ZeroReply& reply, std_srvs__srv__Trigger_Response& response) {
+  size_t len = 0;
+  zero_text_[0] = '\0';
+  if (reply.saved) {
+    // As Stage 0 said: the firmware's c0 must equal the one in the calibration file (04 §4.1).
+    len = Append(zero_text_, kZeroTextBytes, len, "saved c0 = ");
+    len = AppendUnsigned(zero_text_, kZeroTextBytes, len, reply.c0);
+    len = Append(zero_text_, kZeroTextBytes, len, kSavedHint);
+  } else {
+    len = Append(zero_text_, kZeroTextBytes, len, "rejected: ");
+    len = Append(zero_text_, kZeroTextBytes, len, core::ToText(reply.reason));
+  }
+  response.success = reply.saved;
+  response.message.data = zero_text_;
+  response.message.size = len;
+  response.message.capacity = kZeroTextBytes;
 }
 
 }  // namespace mitt::uros

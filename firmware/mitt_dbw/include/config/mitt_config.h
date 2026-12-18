@@ -188,8 +188,14 @@ constexpr float kRunawayStartDeg = 0.5f;          // [POLICY] check 1 starts whe
                                                   //   more than 0.5 deg after arm
 constexpr float kRunawayPassDeg = 0.5f;           // [POLICY] first motion 0.5 deg with u: pass
 constexpr float kRunawayLatchDeg = 1.0f;          // [POLICY] first motion 1 deg against u: latch
-// The deadband hysteresis, gain defaults and limits and kSteerEffortCeiling [MEASURE] (MS16):
-// stage 4 (06 §8).
+// |steer effort| ceiling, applied again by OutputArbiter as the last gate (§8.1). Stage 3 has no
+// steering loop and passes effort 0 (06 §8), so no steering effort may reach pin 2: 0. Stage 4
+// replaces it with the [MEASURE] value of MS16.
+constexpr float kSteerEffortCeiling = 0.0f;  // [POLICY] 06 §8 stage 3 (no controller yet)
+// The deadband hysteresis and the gain defaults and limits: stage 4 (06 §8).
+
+static_assert(kSteerEffortCeiling >= 0.0f && kSteerEffortCeiling <= 1.0f,
+              "an effort ceiling is a fraction of the full pulse swing");
 
 // ---- 04 §7 drive (DriveControl, WheelSpeed) --------------------------------------------------
 constexpr float kDriveVmaxRc = 1.0f;             // [POLICY] m/s at full CH2, <= walking speed
@@ -204,8 +210,14 @@ constexpr uint32_t kDriveNoRespMs = 1000;        // [POLICY] watch 1: no motion 
 constexpr uint32_t kDriveStartPolarityMs = 200;  // [POLICY] watch 2: start polarity is checked
                                                  //   after CRP lasted 200 ms
 constexpr uint32_t kDriveRunDropMs = 300;        // [POLICY] watch 4: effort held for 0.3 s: latch
-// u_noresp, N, M, K, K_run, a_max, u_static, the gains and kDriveEffortCeiling [MEASURE]:
-// stage 5 (06 §8).
+// |drive effort| ceiling, applied again by OutputArbiter (§8.1). Stage 3 has no drive loop and
+// passes effort 0 (06 §8), so no drive effort may reach pin 3: 0. Stage 5 replaces it with the
+// [MEASURE] value.
+constexpr float kDriveEffortCeiling = 0.0f;  // [POLICY] 06 §8 stage 3 (no controller yet)
+// u_noresp, N, M, K, K_run, a_max, u_static and the gains: stage 5 (06 §8).
+
+static_assert(kDriveEffortCeiling >= 0.0f && kDriveEffortCeiling <= 1.0f,
+              "an effort ceiling is a fraction of the full pulse swing");
 
 // ---- 04 §8 pulses (OutputArbiter, PwmOut) and relay gate -------------------------------------
 constexpr float kPulseNeutralUs = 1500.0f;   // [SPEC] "emit exactly 1.5 ms on both lines"
@@ -262,6 +274,10 @@ constexpr uint32_t kZeroStableMs = 500;   // [POLICY] zero accepted only if the 
 constexpr float kZeroStableDeg = 0.2f;    // [POLICY]   stable 0.5 s within the counts of 0.2 deg
 constexpr float kZeroEndCheckDeg = 0.5f;  // [POLICY] end check: both ends within 0.5 deg of
                                           //   c_L and c_R (§4.1, §9.2)
+// The node's services: the zero service (stage 3) and the parameter server's five (stage 4).
+// A micro-ROS build option (microros/colcon.meta RMW_UXRCE_MAX_SERVICES); src/uros/dbw_node.cpp
+// stops the build when lib/micro_ros_arduino has room for fewer.
+constexpr int kServicesMax = 6;  // [POLICY] parameter server 5 + zero 1 (§9.2)
 // The c0 record in EEPROM keeps the Stage 0 format, so the c0 saved by Stage 0 firmware is read as
 // is (06 §8): { uint32 magic, uint16 c0, uint16 ~c0 } at this address (core/calibration/c0_record).
 constexpr int kC0RecordAddress = 0;               // [POLICY] Stage 0 src/calibration.cpp kAddr

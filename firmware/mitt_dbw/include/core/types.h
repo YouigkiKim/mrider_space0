@@ -5,8 +5,8 @@
 // micro-ROS.
 //
 // Each type comes with the stage that first uses it (06 §8). Stage 2 adds SupervisorState,
-// DbwMode, I2cStatus, FaultBits and VehicleParams; EstopPhase, SwcPos and LayerB come with the
-// stop and arm path (stage 3).
+// DbwMode, I2cStatus, FaultBits and VehicleParams; stage 3 (the stop and arm path) adds
+// EstopPhase, SwcPos and LayerB.
 
 #pragma once
 
@@ -15,8 +15,8 @@
 namespace mitt::core {
 
 // Supervisor state (04 §5.1). Internal: ESTOP-NEUTRAL decisions use it, the laptop sees DbwMode.
-// Stage 2 has no Supervisor; DbwLogic reports kEstopNeutral, which is what its always-neutral,
-// gate-LOW output is (06 §8).
+// Stage 3 never enters kEstopCentering (CENTERING comes with the steering loop, stage 4) and
+// cannot reach kAutonomous (no CommandFreshness until stage 5), 06 §8.
 enum class SupervisorState : uint8_t {
   kEstopCentering,
   kEstopNeutral,
@@ -33,6 +33,19 @@ enum class DbwMode : uint8_t { kEstop = 0, kManualRc = 1, kAutonomous = 2 };
 // HIGH in kHigh and kDrop (ActuatorOut::gate_pin_high()). The gate value travels as this one
 // enum only.
 enum class GateState : uint8_t { kLow, kHigh, kDrop };
+
+// E-stop sense phase (04 §4.3, core::EstopSense). The values are the codes of the estop_sense
+// diagnostic (04 §9.3, 06 §4.3).
+enum class EstopPhase : uint8_t { kPressed = 0, kHoldoff = 1, kReleased = 2 };
+
+// Confirmed SwC (CH6) position (04 §4.2, core::RcInput). The values are the codes of the swc
+// diagnostic (04 §9.3, 06 §4.3).
+enum class SwcPos : uint8_t { kUnknown = 0, kKill = 1, kManual = 2, kAuto = 3 };
+
+// Layer B (SwA, CH5) as the signal MUX judges it (04 §4.2, core::RcInput). The values are the
+// codes of the layer_b diagnostic (04 §9.3, 06 §4.3). Not a bool: "unknown" drops the gate in the
+// same tick like "on" (04 §8.2).
+enum class LayerB : uint8_t { kUnknown = 0, kOff = 1, kOn = 2 };
 
 // Result of one I2C transaction (04 §3.2, §4.1), judged in one place (hal::I2cBus).
 //   kNak, kShort: short failures (NACK, fewer bytes than asked), no rest.

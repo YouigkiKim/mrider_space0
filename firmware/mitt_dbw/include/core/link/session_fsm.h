@@ -47,6 +47,11 @@ class SessionFsm {
   // The result of the action Next() returned, with the same now_us.
   void Report(LinkAction action, bool ok, uint64_t now_us);
 
+  // One time sync as soon as possible (04 §9.2: after an EEPROM write stopped micros()). While
+  // CONNECTED the next pass syncs, unless a ping is due first; in the other states the first
+  // sync of the next session comes anyway, so nothing else changes.
+  void RequestSync() { next_sync_us_ = 0; }
+
   LinkState state() const { return state_; }
   bool connected() const { return state_ == LinkState::kConnected; }
   uint8_t create_step() const { return step_; }  // valid for kCreateStep

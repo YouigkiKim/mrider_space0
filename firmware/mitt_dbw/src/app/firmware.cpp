@@ -8,9 +8,11 @@
 
 #include "config/mitt_config.h"
 #include "config/vehicle_config.h"  // here and in src/uros_echo.cpp only (06 §3)
+#include "core/calibration/zero_gate.h"
 #include "core/tick_data.h"
 #include "core/types.h"
 #include "hal/i2c_bus.h"
+#include "uros/handlers.h"
 
 namespace mitt::app {
 namespace {
@@ -28,10 +30,13 @@ core::VehicleParams Vehicle() {
 
 }  // namespace
 
+// node_ only stores the reference to this object (as its uros::ZeroHandler); nothing calls it
+// before Setup() has run (06 §1 rule 7).
 Firmware::Firmware()
     : logic_(Vehicle()),
       angle_bus_(hal::I2cPort::kWire, config::kAngleI2cHz),
       as5600_(angle_bus_),
+      node_(*this),
       session_(node_, config::kDomainIdBase + config::kVehicle) {}
 
 // 04 §2 boot, in this order (06 §5.4). Nothing here waits: the watchdog runs from step 1 and is
@@ -42,10 +47,13 @@ void Firmware::Setup() {
   pwm_.BeginNeutral();     // (2) pins 2 and 3 at the neutral duty constant, 50 Hz
   relay_gate_.BeginLow();  //     pin 21 LOW (STOCK)
   angle_bus_.Begin();      // (3) inputs: Wire on pins 18 and 19 at 100 kHz,
-  encoder_.Begin();        //     QDC on pins 0 and 1. E-stop sense and i-BUS come in stage 3.
+  encoder_.Begin();        //     QDC on pins 0 and 1,
+  estop_pin_.Begin();      //     E-stop sense on pin 20 (INPUT_PULLDOWN),
+  ibus_port_.Begin();      //     i-BUS on Serial3 RX pin 15 with its larger receive buffer
   // (4) Wire1 comes with the IMU stage (06 §8).
-  logic_.Begin(core::BootInputs{c0_store_.Load()});  // (5) c0 -> geometry; none = not calibrated
-  // (6) ESTOP: until the Supervisor exists (stage 3) the output is the safe output anyway.
+  // (5) c0 -> geometry (none = not calibrated) and (6) ESTOP-NEUTRAL with the gate LOW. Pin 20
+  // already HIGH (released) at boot: HOLDOFF with the driver-zero suspicion Z1 set (04 §2, §4.3).
+  logic_.Begin(core::BootInputs{c0_store_.Load(), estop_pin_.Read()});
   led_.Begin();      // pin 13 output, before the first tick toggles it
   session_.Begin();  // transport functions and message memory; connecting is done by Loop()
   // Last: the schedule starts now and the first tick is due one period later, so the boot time
@@ -71,14 +79,43 @@ void Firmware::Tick(uint64_t now_us) {
   in.dt_us = tick_clock_.dt_us();
   in.angle = logic_.AngleReadAllowed(now_us) ? as5600_.Read() : core::AngleSample::Skipped();
   in.wheel_ticks = encoder_.Read();
+  in.estop_high = estop_pin_.Read();  // HIGH = released
+  in.ibus = ibus_port_.Drain();       // the bytes that came since the last tick
+  in.link_up = session_.connected();  // the command subscription joins in stage 5 (06 §8)
 
-  out_ = logic_.Update(in);  // (2)-(5): the safe output and the status at this stage
+  out_ = logic_.Update(in);  // (2)-(5)
 
   relay_gate_.Write(out_.actuator.gate_pin_high());      // (6) pin 21 first
   pwm_.Write(out_.actuator.steer, out_.actuator.drive);  //     then pins 2 and 3
 
   led_.Toggle();     // (7) one toggle per tick: ~104 Hz on pin 13
   watchdog_.Feed();  //     only here, at the end of a complete tick
+}
+
+// The zero service (04 §9.2, 06 §5.5). Runs inside session_.Step() -- the executor spin, CONNECTED
+// only -- so between ticks. CheckZeroRequest() admits it only with the E-stop PRESSED, in
+// ESTOP-NEUTRAL with the gate LOW and a stable reading, so the EEPROM write, which turns the
+// interrupts off (hal/c0_store.h), never meets a driven motor.
+uros::ZeroReply Firmware::OnZeroRequest() {
+  const core::ZeroDecision d = logic_.CheckZeroRequest();
+  if (!d.ok) return uros::ZeroReply::Rejected(d.reason);
+  if (!c0_store_.Save(d.raw) || c0_store_.Load() != d.raw) {
+    // 06 §5.5 returns here at once. But the write ran, with interrupts off, before the check
+    // failed, and 04 §9.2 recovers "after the save": the safer reading recovers here too. RAM
+    // keeps the old c0; the stored record may now be unreadable (not calibrated at next boot).
+    AfterEepromWrite();
+    return uros::ZeroReply::Rejected(core::ZeroReject::kStoreFailed);
+  }
+  logic_.ApplyC0(d.raw, d.end_check_ok);  // as at boot step 5: geometry, angle_ok false, 200 ms
+  AfterEepromWrite();
+  return uros::ZeroReply::Saved(d.raw);
+}
+
+// 06 §5.5's last three calls, in its order (04 §9.2).
+void Firmware::AfterEepromWrite() {
+  tick_clock_.Restart(tick_clock_.Now(micros()));  // micros() stood still: schedule from now
+  logic_.RequireFreshRcFrame();                    // the Serial3 FIFO may have overrun
+  session_.RequestTimeResync();                    // the session time went on: sync once more
 }
 
 }  // namespace mitt::app

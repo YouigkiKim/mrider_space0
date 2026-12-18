@@ -31,7 +31,7 @@ StatusReport StatusBuilder::Build(SupervisorState state, uint16_t faults, const 
   StatusReport r;
   r.stamp_us = in.now_us;  // taken just before the AS5600 read: the sample time
   r.steering_angle = angle.angle_rad;
-  // Stage 2: the steering loop does not exist, so it is off in every state, as in NEUTRAL and
+  // Stage 3: the steering loop does not exist, so it is off in every state, as in NEUTRAL and
   // ARMING (04 §9.4). With stage 4 the loop's target replaces this where the loop runs.
   r.steering_setpoint = angle.angle_rad;
   r.wheel_speed = wheel.speed_mps;

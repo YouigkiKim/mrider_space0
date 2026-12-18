@@ -5,6 +5,7 @@
 
 #include <micro_ros_arduino.h>
 #include <rcl/rcl.h>
+#include <rclc/executor.h>
 #include <rclc/rclc.h>
 #include <rmw_microros/rmw_microros.h>
 #include <stdint.h>
@@ -57,12 +58,19 @@ bool Session::Run(core::LinkAction action, uint64_t now_us) {
     case core::LinkAction::kCreateStep: {
       const uint8_t step = fsm_.create_step();
       if (step == 0) return CreateSupport();
-      return node_.CreateStep(static_cast<uint8_t>(step - 1), support_);
+      if (step <= DbwNode::kCreateSteps) {
+        return node_.CreateStep(static_cast<uint8_t>(step - 1), support_);
+      }
+      return CreateExecutor();  // the last step: after every entity it holds
     }
     case core::LinkAction::kFirstSync:
       return Sync(config::kFirstSyncTimeoutMs, now_us);
     case core::LinkAction::kSpin:
-      return true;  // nothing to spin at stage 2 (see the header)
+      // CONNECTED only (SessionFsm). Timeout 0: never waits for new data; a service reply waits
+      // at most config::kServiceReplyTimeoutMs (see the header). The result is not a link
+      // failure: pings and syncs judge the link.
+      if (executor_ok_) Ignore(rclc_executor_spin_some(&executor_, 0));
+      return true;
     case core::LinkAction::kPingConnected:
       return rmw_uros_ping_agent(config::kPingTimeoutConnectedMs, kPingAttempts) == RMW_RET_OK;
     case core::LinkAction::kSync:
@@ -97,6 +105,20 @@ bool Session::CreateSupport() {
          RMW_RET_OK;
 }
 
+// The last creation step: the executor with DbwNode's handles (one, the zero service, at stage 3;
+// 06 §5.5). No XRCE request: rclc_executor_init() allocates the handle array and
+// rclc_executor_prepare() the wait set, so both allocations happen here in CREATING and not at
+// the first spin (06 §1 rule 8; rclc/executor.h).
+bool Session::CreateExecutor() {
+  executor_ = rclc_executor_get_zero_initialized_executor();
+  if (rclc_executor_init(&executor_, &support_.context, kExecutorHandles, &allocator_) !=
+      RCL_RET_OK) {
+    return false;
+  }
+  executor_ok_ = true;
+  return node_.AddToExecutor(executor_) && rclc_executor_prepare(&executor_) == RCL_RET_OK;
+}
+
 // One time sync (04 §9.1). On success StampClock gets offset = session time - boot time, both
 // taken at the moment of rmw_uros_epoch_nanos(): the boot time then is now_us plus the time since
 // this call began, measured on the library's clock (uxr_nanos()) as a 32-bit microsecond
@@ -116,11 +138,15 @@ bool Session::Sync(int timeout_ms, uint64_t now_us) {
 
 // DESTROYING (04 §9.1): never waits. The agent may be gone, so the destroy timeout goes to 0
 // before anything is finished (as Stage 0 did); otherwise every fini waits for the agent.
+// Reverse of creation: the executor (it refers to the service), then DbwNode's entities, then the
+// XRCE session.
 void Session::Destroy() {
   if (support_ok_) {
     Ignore(rmw_uros_set_context_entity_destroy_session_timeout(
         rcl_context_get_rmw_context(&support_.context), 0));
   }
+  if (executor_ok_) Ignore(rclc_executor_fini(&executor_));
+  executor_ok_ = false;
   node_.Destroy();
   if (support_ok_) Ignore(rclc_support_fini(&support_));
   support_ok_ = false;

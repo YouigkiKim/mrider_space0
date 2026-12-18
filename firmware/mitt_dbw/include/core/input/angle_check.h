@@ -40,8 +40,10 @@
 namespace mitt::core {
 
 struct AngleOut {
-  bool ok = false;         // angle_ok; false -> FAULT_ENCODER (04 §5.4)
-  float angle_rad = 0.0f;  // DbwStatus.steering_angle (04 §9.4)
+  bool ok = false;           // angle_ok; false -> FAULT_ENCODER (04 §5.4)
+  float angle_rad = 0.0f;    // DbwStatus.steering_angle (04 §9.4)
+  bool value_fault = false;  // a magnet, range or rate fault in this sample: the magnet may have
+                             // turned on the shaft, so ZeroGate starts the end check over
 };
 
 class AngleCheck {

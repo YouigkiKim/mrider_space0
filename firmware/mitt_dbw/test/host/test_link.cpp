@@ -168,6 +168,33 @@ void test_sync_every_10_s_and_two_failures_drop() {
   CHECK(fsm.drops() == 1);
 }
 
+void test_requested_sync_runs_on_the_next_connected_pass() {
+  // After the zero service's EEPROM write (04 §9.2 "re-sync the time once").
+  SessionFsm fsm(kSteps);
+  uint64_t now = 0;
+  Connect(fsm, now);  // the first sync ran 1 ms ago; the next periodic one is 10 s after it
+  CHECK(Pass(fsm, now, true) == LinkAction::kSpin);
+  fsm.RequestSync();
+  CHECK(Pass(fsm, now + kMs, true) == LinkAction::kSync);
+  CHECK(Pass(fsm, now + 2 * kMs, true) == LinkAction::kSpin);  // once
+  // A ping that is due goes first; the sync comes on the pass after it.
+  const uint64_t ping_at = now - kMs + config::kPingPeriodConnectedMs * kMs;
+  fsm.RequestSync();
+  CHECK(Pass(fsm, ping_at, true) == LinkAction::kPingConnected);
+  CHECK(Pass(fsm, ping_at + kMs, true) == LinkAction::kSync);
+  CHECK(Pass(fsm, ping_at + 2 * kMs, true) == LinkAction::kSpin);
+}
+
+void test_requested_sync_outside_a_session_changes_nothing() {
+  SessionFsm fsm(kSteps);
+  fsm.RequestSync();  // WAITING_AGENT: the next session syncs first anyway
+  CHECK(Pass(fsm, 0, true, false) == LinkAction::kPingWaiting);
+  CHECK(fsm.state() == LinkState::kWaitingAgent);
+  uint64_t now = 500 * kMs;
+  Connect(fsm, now);
+  CHECK(Pass(fsm, now, true) == LinkAction::kSpin);  // the first sync just ran
+}
+
 // The loop of 06 §5.1 with the worst time of every blocking call (04 §3.2): while driving (not
 // ESTOP-NEUTRAL) the tick interval stays <= 20 ms, whatever the agent does.
 uint32_t WorstTime(LinkAction a) {
@@ -312,6 +339,8 @@ int main() {
   RUN_TEST(test_connected_pings_every_second_and_three_failures_drop);
   RUN_TEST(test_one_ping_failure_is_forgiven_by_the_next_success);
   RUN_TEST(test_sync_every_10_s_and_two_failures_drop);
+  RUN_TEST(test_requested_sync_runs_on_the_next_connected_pass);
+  RUN_TEST(test_requested_sync_outside_a_session_changes_nothing);
   RUN_TEST(test_driving_tick_gap_stays_within_20_ms);
   RUN_TEST(test_not_synced_until_the_first_sync);
   RUN_TEST(test_new_session_is_not_synced_until_it_syncs_again);

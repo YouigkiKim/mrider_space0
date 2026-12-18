@@ -12,22 +12,36 @@
 //   entity steps (DbwNode)     20 ms per XRCE request, the entity creation timeout set right
 //                              after step 0. rmw sends one request at a time: the node is one
 //                              (<= 20 ms), the status publisher three -- topic, publisher,
-//                              datawriter -- so its step can wait up to 60 ms (ESTOP-NEUTRAL
-//                              only, far under the 250 ms watchdog)
+//                              datawriter -- so its step can wait up to 60 ms, the zero service
+//                              one (the replier, <= 20 ms). ESTOP-NEUTRAL only, far under the
+//                              250 ms watchdog
+//   executor (last step)       no XRCE request: memory for the handles and the wait set only
 //   first time sync            20 ms, up to 3 passes; periodic time sync 10 ms
+//   spin (CONNECTED only)      timeout 0: takes what has arrived and runs the callbacks. A
+//                              service reply waits for the agent's acknowledgement at most
+//                              10 ms (config::kServiceReplyTimeoutMs, set by DbwNode when the
+//                              service is created). The zero service may write EEPROM, with
+//                              interrupts off, but only with the E-stop pressed (04 §9.2,
+//                              hal/c0_store.h)
 //   destroy                    timeout 0: entities and the session are deleted on the
 //                              best-effort stream, without waiting for the agent
+// Creation steps run only in ESTOP-NEUTRAL, checked by SessionFsm before every step: while a
+// step blocks, the pulses stay at their last value (04 §3.2). The test is the real Supervisor's
+// from stage 3 on (DbwLogic::EstopNeutral()).
 // Owns the StampClock (06 §4.1): a successful sync hands it the offset session time - boot time.
 // The domain ID, 10 + N (software.md §3.4), comes from app through the constructor.
+// Owns the executor too: it spins it, and from stage 4 on it holds the handles of DbwNode and
+// of the parameter server, both created before it.
 //
-// STAGE 2 (06 §8): the entities are DbwNode's node and status publisher. There is nothing to spin
-// yet -- no subscription and no service, and rclc_executor_init() refuses zero handles -- so the
-// spin step does nothing; the executor comes with the zero service (stage 3).
+// STAGE 3 (06 §8): the entities are DbwNode's node, status publisher and zero service; the
+// executor has DbwNode's one handle (7 by stage 5, 06 §5.5).
 
 #pragma once
 
 #include <rcl/rcl.h>
+#include <rclc/executor.h>
 #include <rclc/rclc.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "core/link/session_fsm.h"
@@ -38,7 +52,9 @@ namespace mitt::uros {
 
 class Session {
  public:
-  static constexpr uint8_t kCreateSteps = 1 + DbwNode::kCreateSteps;  // XRCE session + entities
+  // XRCE session, the entities, the executor
+  static constexpr uint8_t kCreateSteps = 1 + DbwNode::kCreateSteps + 1;
+  static constexpr size_t kExecutorHandles = DbwNode::kExecutorHandles;
 
   // Stores the values only (06 §1 rule 7).
   Session(DbwNode& node, uint32_t domain_id)
@@ -52,12 +68,17 @@ class Session {
   // in ESTOP-NEUTRAL (04 §3.2).
   void Step(uint64_t now_us, bool estop_neutral);
 
+  // One time sync as soon as the session allows it (04 §9.2): after an EEPROM write, which
+  // stopped micros() while the session time went on. No I/O here; a later Step() syncs.
+  void RequestTimeResync() { fsm_.RequestSync(); }
+
   bool connected() const { return fsm_.connected(); }
   uint32_t drops() const { return fsm_.drops(); }  // session_drops (04 §9.1)
 
  private:
   bool Run(core::LinkAction action, uint64_t now_us);  // does it; false = failed
   bool CreateSupport();                                // creation step 0
+  bool CreateExecutor();                               // the last creation step
   bool Sync(int timeout_ms, uint64_t now_us);
   void Destroy();
 
@@ -65,9 +86,11 @@ class Session {
   const uint32_t domain_id_;
   core::SessionFsm fsm_;
   core::StampClock stamps_;
-  rcl_allocator_t allocator_{};  // rclc_support_t keeps a pointer to it
+  rcl_allocator_t allocator_{};  // rclc_support_t and the executor keep a pointer to it
   rclc_support_t support_{};
-  bool support_ok_ = false;  // support_.context is valid, so Destroy() must finish it
+  rclc_executor_t executor_{};
+  bool support_ok_ = false;   // support_.context is valid, so Destroy() must finish it
+  bool executor_ok_ = false;  // executor_ is initialised, so Destroy() must finish it
 };
 
 }  // namespace mitt::uros
