@@ -197,7 +197,7 @@ Teensy ──/mitt/dbw/status (best-effort, ~208 Hz)──▶ MittSystem.read() 
 - 대안(미측정): agent에 `FASTRTPS_DEFAULT_PROFILES_FILE`로 127.0.0.1 전용 UDP transport 프로파일을 주면 1을 유지한 채 섬을 지킬 수 있을 것이다.
   실차에서 확인한 뒤 바꾼다면 사전 검사 5번을 함께 고친다.
 
-**라이다 방향과 위치: 2호차는 `lidar_yaw_deg: 180`, 앞축 근처 (0.62, 0, 0.40) m.**
+**라이다 방향과 위치: 2호차는 `lidar_yaw_deg: 180`, 앞축 근처 (0.57, 0, 0.40) m.**
 
 - 발견(2026-12-20, `docs/design/calibration.md` §4.3 2단계): 라이다 앞(차 진행 방향)에 댄 손이 `/scan` 180°에, 뒤의 노트북이 0°에,
   오른쪽 의자가 스캔 왼쪽에 나왔다. 원본 URDF는 라이다 0°가 차 앞(+x)이라고 가정한다(`laser_joint` rpy 0).
@@ -213,7 +213,11 @@ Teensy ──/mitt/dbw/status (best-effort, ~208 Hz)──▶ MittSystem.read() 
   `mast_height`를 낮추는 방법은 카메라까지 옮기고 마스트 길이가 5 mm가 되어 쓰지 않았다. 대신 `lidar_x/y/z` 키를 만들었다.
   `lidar_z`가 0(기본)이면 예전처럼 마스트 위에 두고, 0이 아니면 `base_link` 기준 그 위치에 둔다. 바꾼 뒤 0·1·3·88번과 시뮬레이터 URDF는
   바이트 단위로 같고, 2번만 `laser_joint`의 부모와 위치가 바뀌었다. 2호차 트윈에서는 라이다가 모델 보닛 윗면(약 0.375 m) 2.5 cm 위에 온다.
-  `lidar_y`는 재지 않아 적지 않았다(기본 0). 줄자 값은 대략값이라 x와 미세 yaw는 §4.3 1단계(벽)로 다듬어야 한다.
+- 다듬기(§4.3 1단계, 2026-12-20): 뒷축 중심에서 1.13 m(줄자) 앞에 박스를 세웠다. x 0.62로는 박스 면이 1.179 m로 나와(점 6,149개, 평면 오차 3 mm)
+  x를 0.57로 고쳤고, 고친 뒤 1.129 m가 나왔다. y는 라이다 중심에서 차 양옆까지 25 cm씩이라 0이다(줄자).
+  박스 면은 +3.0° 기울어 보였다(왼쪽이 가깝게). 좌우 앞바퀴에서 박스까지 줄자로 재니 약 3 cm 차이였다.
+  앞바퀴 간격 0.44–0.50 m이면 박스가 실제로 3.4–3.9° 기울어 있었다는 뜻이다. 라이다가 본 3.0°와 0.4–0.9° 차이로,
+  줄자 0.5 cm 오차(약 0.7°)와 같은 크기다. 그래서 라이다 yaw는 180°에서 1° 안으로 보고 180으로 두었다.
 
 - `calibration_dir`를 비우면 설치된 `mitt_bringup` share에서 위로 8단계까지 올라가며 `config/calibration/odom.yaml`을 찾는다
   (`ros2_ws/install/mitt_bringup/share/mitt_bringup` → 저장소 루트). 다른 곳에 설치했다면 `calibration_dir:=`로 준다.
@@ -291,7 +295,7 @@ scratch에서 만든 참조 구현(테스트 27개 통과)을 옮긴 뒤, 가짜
 | teleop 조향 | `scale_angular 0.8`이면 0.5 m/s에서 φ = 40.6°로 포화(동작은 정상) | 참고 |
 | 조향 재보정 | 2026-12-20 좌·우 한계를 다시 재고 영점을 저장했다(c_L 3719, c_R 3230, c0 3503, k 0.07358 °/count). `vehicle_config.h`는 `firmware/steer-pot` 8e76e33, 기록은 `config/calibration/steering.yaml` | 완료 |
 | FAULT_ENCODER와 속도 | 묶을지 | `[POLICY]` |
-| 라이다 외부 파라미터 | yaw 180°(손 시험), x 0.62·z 0.40(줄자 대략값). y와 미세 yaw·x는 `calibration.md` §4.3 1단계(벽) 미실시 | 다음 |
+| 라이다 외부 파라미터 | yaw 180°(손 시험, 박스로 1° 안 확인), x 0.57(박스로 다듬음)·y 0·z 0.40(줄자) | 완료. SLAM에서 돌 때 벽이 두 겹이면 yaw 다시 |
 
 ## 마지막 갱신
 
