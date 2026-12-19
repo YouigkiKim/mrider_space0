@@ -9,6 +9,7 @@
 #include "config/mitt_config.h"
 #include "config/vehicle_config.h"  // here and in src/uros_echo.cpp only (06 §3)
 #include "core/calibration/zero_gate.h"
+#include "core/control/gains.h"
 #include "core/tick_data.h"
 #include "core/types.h"
 #include "hal/i2c_bus.h"
@@ -17,6 +18,16 @@
 
 namespace mitt::app {
 namespace {
+
+// 06 §8: the drive loop (stage 5) is enabled at the bench only after the steering loop and its
+// sensor (stage 4): a drive ceiling above 0 needs the steering sensor in use AND a steering
+// ceiling above 0. Without the sensor an angle fault cannot stop the car; without the steering
+// ceiling core::SteerControl::Enabled() is false, so nothing holds the steering while the throttle
+// moves the car and an ESTOP cannot center (config/vehicle_config.h (A), (B)).
+static_assert(config::kDriveEffortCeiling == 0.0f ||
+                  (config::kSteerSensorUsed && config::kSteerEffortCeiling > 0.0f),
+              "06 §8: the drive loop (stage 5) only after the steering loop (stage 4): "
+              "set kSteerSensorUsed and kSteerEffortCeiling first");
 
 // The vehicle constants, handed to core as values so core never sees MITT_VEHICLE (06 §3).
 core::VehicleParams Vehicle() {
@@ -33,9 +44,10 @@ core::VehicleParams Vehicle() {
 }  // namespace
 
 // node_ only stores the reference to this object (as its uros::ZeroHandler); nothing calls it
-// before Setup() has run (06 §1 rule 7).
+// before Setup() has run (06 §1 rule 7). The gains are the compile-time defaults: the parameter
+// server that would change them is deferred (06 §8 stage 4).
 Firmware::Firmware()
-    : logic_(Vehicle()),
+    : logic_(Vehicle(), core::DefaultGains()),
       angle_bus_(hal::I2cPort::kWire, config::kAngleI2cHz),
       as5600_(angle_bus_),
       imu_bus_(hal::I2cPort::kWire1, config::kImuI2cHz),
@@ -99,7 +111,8 @@ void Firmware::Tick(uint64_t now_us) {
   in.wheel_ticks = encoder_.Read();
   in.estop_high = estop_pin_.Read();  // HIGH = released
   in.ibus = ibus_port_.Drain();       // the bytes that came since the last tick
-  in.link_up = session_.connected();  // the command subscription joins in stage 5 (06 §8)
+  in.command = node_.PeekCommand();   // a snapshot of the mailbox; it is not emptied (06 §5.6)
+  in.link_up = session_.connected();
 
   out_ = logic_.Update(in);  // (2)-(5)
 

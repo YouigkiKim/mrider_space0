@@ -131,13 +131,25 @@ constexpr int8_t kDriveTicksSign = +1;
 // Steering sensor used [POLICY], team decision 2026-12-19: vehicle 2's AS5600 cannot be used. At
 // the bench the zero service answered "no AS5600 reading (I2C or magnet)" with the E-stop pressed,
 // and the team reports the sensor unusable. The pot that replaces it (kSteerSensor) stays out of
-// the arm and the stops too until the bench shows angle_ok holding with it; a separate commit
-// then sets true. false: the Supervisor neither waits for angle_ok to
+// the arm and the stops too until the bench shows angle_ok holding with it. false: the
+// Supervisor neither waits for angle_ok to
 // arm nor stops on angle_ok false (core::Supervisor), so an arm can raise the relay gate (pin 21);
 // FAULT_ENCODER is still reported in /mitt/dbw/status. This differs from docs/build/04-firmware.md
-// §5.1 (angle_ok is an arm condition) and §5.2 (its loss is a stop condition). Safe at stage 3
-// only, where the effort ceilings are 0 and the Teensy pulses stay neutral: no steering controller
-// (stage 4) may run without the sensor until the team decides how.
+// §5.1 (angle_ok is an arm condition) and §5.2 (its loss is a stop condition). The steering loop
+// (stage 4) stays disabled while this is false (core::SteerControl::Enabled), whatever the gains
+// and kSteerEffortCeiling, and the Supervisor then never centers: every ESTOP goes straight to
+// NEUTRAL.
+// Two bench commits, one flip each, in this order (06 §8 stage 4):
+//   (A) this = true, once the bench shows angle_ok holding with the pot. Safe on its own:
+//       kSteerEffortCeiling is still 0, so the loop stays disabled and pin 2 stays 1500 us. From
+//       then on the arm waits for angle_ok and losing it stops (docs/build/04-firmware.md §5.1,
+//       §5.2), as the original asks.
+//   (B) a start value for config::kSteerEffortCeiling (mitt_config.h), only after (A), the
+//       open-loop effort sign check (bench pwm_effort_check_pot: + effort turns LEFT, else fix
+//       the wire) and MS2, on a current-limited supply.
+// The drive loop (stage 5) needs this true and config::kSteerEffortCeiling above 0, (A) and (B)
+// both: config::kDriveEffortCeiling above 0 does not build otherwise (src/app/firmware.cpp,
+// 06 §8: stage 4 before stage 5).
 constexpr bool kSteerSensorUsed = false;
 
 }  // namespace mitt::config

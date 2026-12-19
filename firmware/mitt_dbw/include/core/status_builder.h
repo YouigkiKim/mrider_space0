@@ -10,18 +10,20 @@
 //   mode               from SupervisorState, converted here and nowhere else; ARMING shows as 0
 //   faults             the Supervisor's bits (04 §5.4)
 //
-// STAGE 3 (06 §8): DbwLogic passes the Supervisor's state and fault bits (FAULT_ENCODER and
-// FAULT_RC_LOSS are judged so far; AT_LIMIT and STALL come with stages 4-5, SETPOINT_STALE with
-// stage 5). There is no steering loop yet, so the setpoint is the measured angle in every state,
-// as in NEUTRAL and ARMING. Compared with Stage 0: the setpoint is the measured angle (Stage 0
-// sent 0); the stamp is the session time of the sample, and nothing is published before a
-// session's first sync (Stage 0 sent boot time until synced). SteerOut joins Build() with the
-// steering loop (stage 4).
+// STAGE 5 (06 §8): DbwLogic passes the Supervisor's state and fault bits (FAULT_ENCODER,
+// FAULT_SETPOINT_STALE, FAULT_AT_LIMIT, FAULT_STALL, FAULT_RC_LOSS; OVER_CURRENT is never set,
+// 04 §5.4) and SteerControl's result: the setpoint is the loop's target where the loop runs,
+// the measured angle elsewhere (NEUTRAL, ARMING, the loop disabled). Compared with Stage 0: the
+// setpoint is the measured angle while the loop is off (Stage 0 sent 0); the stamp is the session
+// time of the sample, and nothing is published before a session's first sync (Stage 0 sent boot
+// time until synced).
+// 06 §5.3 sketches Build() with every block's result; it takes only what the fields need.
 
 #pragma once
 
 #include <stdint.h>
 
+#include "core/control/steer_control.h"
 #include "core/input/angle_check.h"
 #include "core/input/wheel_speed.h"
 #include "core/tick_data.h"
@@ -32,7 +34,7 @@ namespace mitt::core {
 class StatusBuilder {
  public:
   StatusReport Build(SupervisorState state, uint16_t faults, const AngleOut& angle,
-                     const WheelOut& wheel, const TickInputs& in) const;
+                     const WheelOut& wheel, const SteerOut& steer, const TickInputs& in) const;
 
   // DbwStatus.mode of a Supervisor state (04 §9.4): ESTOP includes CENTERING and ARMING.
   static DbwMode ToMode(SupervisorState state);

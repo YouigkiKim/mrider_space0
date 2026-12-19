@@ -22,7 +22,10 @@
 //
 // Values that 04 leaves open (gain defaults and write limits, the effort ceilings, the drive
 // watch counts N, M, K, K_run, u_noresp, a_max, u_static, ...) are added by the stage that
-// uses them (06 §8), once they are chosen. They are never invented here.
+// uses them (06 §8). Where 04 names a default, that value is used (e.g. the bench gains kp
+// 1.0/rad and effort_max 0.30, 04 §6). Where it names none, a team default is used, with its
+// tag, its source and the words "team default" at the value: `grep -n "team default"` on this
+// file lists the values the team still has to confirm.
 //
 // Vehicle constants (k, c_L, c_R, meters_per_tick, kDriveTicksSign) do not belong here: they are
 // in config/vehicle_config.h (06 §3), which only src/app/ and src/uros_echo.cpp include.
@@ -210,6 +213,9 @@ constexpr float kAtLimitOffDeg = 1.5f;            // [POLICY] (a) off: theta 1.5
 constexpr float kAtLimitLimOffDeg = 0.5f;         // [POLICY] (b) off: theta 0.5 deg inside LIM
 constexpr float kSteerRateRadPerS = 1.0f;         // [POLICY] R1: target rate limit, all modes
 constexpr float kSteerDeadbandDeg = 0.5f;         // [TUNE] |e| <= 0.5 deg: u = 0
+constexpr float kSteerDeadbandHystDeg = 0.25f;    // [TUNE] team default, §6 "0.5 deg +
+                                                  //   hysteresis" gives no value: back in
+                                                  //   control only above 0.75 deg
 constexpr float kSteerIntegralMax = 0.2f;         // [POLICY] |I term| <= 0.2
 constexpr float kSteerDFilterHz = 20.0f;          // [TUNE] low-pass on the measured angle rate
                                                   //   (steering design §4.3)
@@ -225,14 +231,33 @@ constexpr float kRunawayStartDeg = 0.5f;          // [POLICY] check 1 starts whe
                                                   //   more than 0.5 deg after arm
 constexpr float kRunawayPassDeg = 0.5f;           // [POLICY] first motion 0.5 deg with u: pass
 constexpr float kRunawayLatchDeg = 1.0f;          // [POLICY] first motion 1 deg against u: latch
-// |steer effort| ceiling, applied again by OutputArbiter as the last gate (§8.1). Stage 3 has no
-// steering loop and passes effort 0 (06 §8), so no steering effort may reach pin 2: 0. Stage 4
-// replaces it with the [MEASURE] value of MS16.
-constexpr float kSteerEffortCeiling = 0.0f;  // [POLICY] 06 §8 stage 3 (no controller yet)
-// The deadband hysteresis and the gain defaults and limits: stage 4 (06 §8).
+// Gain defaults (§6, §9.3). The parameter server that would change them at run time is deferred
+// (06 §8 stage 4), so these are the gains. A changed default is a commit, then the sweep again.
+constexpr float kSteerKpDefault = 1.0f;          // [TUNE] effort per rad: §6 bench gains "kp
+                                                 //   1.0/rad" (closedloop steer_loop_core.h Gains)
+constexpr float kSteerKiDefault = 0.0f;          // [TUNE] 04-firmware.md §4.4 "Start with P only,
+constexpr float kSteerKdDefault = 0.0f;          // [TUNE]   add D, add I last"
+constexpr float kSteerEffortMaxDefault = 0.30f;  // [TUNE] §6 bench gains "effort_max 0.30"; the
+                                                 //   loop uses min(this, kSteerEffortCeiling)
+// |steer effort| ceiling (§6, §8.1): core::DefaultGains() takes min(kSteerEffortMaxDefault, this),
+// and OutputArbiter clamps again as the last gate. 0 = not measured yet: the steering loop stays
+// disabled (core::SteerControl::Enabled) and no steering effort can reach pin 2. MS16 sets it
+// (stall current under the 5 A fuse); the bench start value is a separate commit made at the
+// bench, after the one that sets kSteerSensorUsed true (config/vehicle_config.h (A), (B); 06 §8
+// stage 4: pwm_effort_check, MS2, a current-limited supply first).
+constexpr float kSteerEffortCeiling = 0.0f;  // [MEASURE] §6, MS16
 
 static_assert(kSteerEffortCeiling >= 0.0f && kSteerEffortCeiling <= 1.0f,
               "an effort ceiling is a fraction of the full pulse swing");
+static_assert(kSteerTargetInsetDeg > kSteerLimInsetDeg && kSteerLimInsetDeg > kSteerRunawayInsetDeg,
+              "lines from the end: target limit, then LIM, then the runaway line (§6)");
+static_assert(kSteerDeadbandHystDeg >= 0.0f, "the deadband hysteresis widens, never narrows");
+static_assert(kSteerEffortMaxDefault > 0.0f && kSteerEffortMaxDefault <= 1.0f,
+              "effort_max is a fraction of the full pulse swing");
+static_assert(kSteerStallInwardEffort <= kSteerEffortMaxDefault,
+              "the inward effort during a stall must not exceed effort_max");
+static_assert(kSteerKpDefault >= 0.0f && kSteerKiDefault >= 0.0f && kSteerKdDefault >= 0.0f,
+              "negative gains are refused (§6)");
 
 // ---- 04 §7 drive (DriveControl, WheelSpeed) --------------------------------------------------
 constexpr float kDriveVmaxRc = 1.0f;             // [POLICY] m/s at full CH2, <= walking speed
@@ -247,14 +272,78 @@ constexpr uint32_t kDriveNoRespMs = 1000;        // [POLICY] watch 1: no motion 
 constexpr uint32_t kDriveStartPolarityMs = 200;  // [POLICY] watch 2: start polarity is checked
                                                  //   after CRP lasted 200 ms
 constexpr uint32_t kDriveRunDropMs = 300;        // [POLICY] watch 4: effort held for 0.3 s: latch
-// |drive effort| ceiling, applied again by OutputArbiter (§8.1). Stage 3 has no drive loop and
-// passes effort 0 (06 §8), so no drive effort may reach pin 3: 0. Stage 5 replaces it with the
-// [MEASURE] value.
-constexpr float kDriveEffortCeiling = 0.0f;  // [POLICY] 06 §8 stage 3 (no controller yet)
-// u_noresp, N, M, K, K_run, a_max, u_static and the gains: stage 5 (06 §8).
+// AUTONOMOUS speed deadband, team default (04 §7 has none: "목표 = command.speed"). FF adds
+// sign(v_ref) x u_static, so any nonzero command, even 1e-6 m/s left over on the laptop side,
+// pushes with at least u_static and never reaches CRP: the car creeps (06-bench-test.md 5a "no
+// creep"). |command.speed| below this is a target of 0. The value is MANUAL_RC's smallest target
+// (stick deadband 5 % of v_max_rc, §4.2), so both modes start at the same speed, and it lies below
+// one tick per 200 ms window (~0.089 m/s), a speed the loop cannot see anyway.
+constexpr float kDriveCmdDeadbandMps = kRcStickDeadband * kDriveVmaxRc;  // [POLICY] 0.05 m/s
+// The counts and thresholds §7 leaves open ("N, M, K, K_run [POLICY]"; §11 drive row). N follows
+// §7's test list ("N = 1 included"). M, K, K_run, u_noresp, the first-move margin and delta and
+// the I cap are each a team default (no value in 04/05/06). Ticks, not m/s: one tick in the
+// 200 ms window is ~0.089 m/s at 0.643 m / 36 counts (§7).
+constexpr int32_t kDriveRollingTicks = 1;    // [POLICY] N: "still rolling" = net motion > 1 tick in
+                                             //   the window (REV, DIR); §7 tests "N = 1 included"
+constexpr int32_t kDriveSignTicks = 8;       // [POLICY] M: watch 2 latches past 8 ticks against u;
+                                             //   above N and above the ticks a hard stop coasts
+constexpr int32_t kDriveDirChanges = 2;      // [POLICY] K: watch 3, more than 2 count-direction
+                                             //   changes in the window with net motion <= 1 tick
+constexpr int32_t kDriveRunTicks = 3;        // [POLICY] K_run: watch 4, the previous window moved
+                                             //   >= 3 ticks (~0.27 m/s)
+constexpr float kDriveNoRespEffort = 0.15f;  // [POLICY] u_noresp: watch 1; above u_static,
+                                             //   below drive_effort_max (§7)
+constexpr float kDriveFirstMoveMargin = 0.05f;  // [POLICY] first-move cap max(FF + this, ...
+constexpr float kDriveFirstMoveDelta = 0.05f;   // [POLICY]   ... u_noresp + this delta) (§7)
+constexpr float kDriveIntegralMax = 0.10f;      // [POLICY] |I term| cap (§7 "적분에도 상한")
+constexpr float kDriveAccelMax = 0.5f;          // [TUNE] team default a_max, |dv_ref/dt| in
+                                                //   m/s^2 (mrider-wip steer_drive 2026-11-13
+                                                //   accel limit 0.5)
+constexpr uint32_t kDriveStopTimeoutMs = 3000;  // [POLICY] T_stop ~ v_max / a_max + 1 s (§7)
+// Drive gain defaults (§7, §9.3). The parameter server that would change them is deferred (06 §8
+// stage 4), so these are the gains. kff and u_static are placeholders until MS7 measures them.
+constexpr float kDriveKffDefault = 0.5f;       // [MEASURE] effort per m/s; placeholder: 2.0 m/s at
+                                               //   full effort (mrider-wip kSpeedAtFullEffort)
+constexpr float kDriveUStaticDefault = 0.10f;  // [MEASURE] u_static: effort that breaks static
+                                               //   friction (MS7, MS23); placeholder
+// kp_v and ki_v: 04, 05 and 06 give no value, only §7 "첫 시험은 바퀴를 띄우고 작은 값으로".
+// Team defaults, small next to FF: over the whole 1.0 m/s range P adds at most 0.2, and the I
+// term is capped at kDriveIntegralMax 0.10.
+constexpr float kDriveKpDefault = 0.2f;  // [TUNE] team default kp_v, effort per m/s of error
+constexpr float kDriveKiDefault = 0.2f;  // [TUNE] team default ki_v, effort per m of error
+constexpr float kDriveEffortMaxDefault = 0.30f;  // [TUNE] team default drive_effort_max (the
+                                                 //   mrider-wip cap 0.30); the loop uses
+                                                 //   min(this, kDriveEffortCeiling)
+// |drive effort| ceiling (§7, §8.1): core::DefaultGains() takes min(kDriveEffortMaxDefault, this),
+// and OutputArbiter clamps again as the last gate. 0 = not measured yet: the drive loop stays
+// disabled (core::DriveControl::Enabled) and no drive effort can reach pin 3. The wheels-up
+// open-loop test sets it (walking speed at full effort, drive stall current < 30 A per channel,
+// 06-bench-test.md Stage 4, MS16); the start value is a separate commit made at the bench, after
+// the steering loop's (06 §8: stage 4 before stage 5, checked in src/app/firmware.cpp).
+constexpr float kDriveEffortCeiling = 0.0f;  // [MEASURE] §7, MS16
 
 static_assert(kDriveEffortCeiling >= 0.0f && kDriveEffortCeiling <= 1.0f,
               "an effort ceiling is a fraction of the full pulse swing");
+static_assert(kDriveEffortMaxDefault > 0.0f && kDriveEffortMaxDefault <= 1.0f,
+              "drive_effort_max is a fraction of the full pulse swing");
+static_assert(kDriveUStaticDefault < kDriveNoRespEffort &&
+                  kDriveNoRespEffort < kDriveEffortMaxDefault,
+              "u_static < u_noresp < drive_effort_max (§7 watch 1)");
+static_assert(kDriveEffortCeiling == 0.0f || kDriveNoRespEffort < kDriveEffortCeiling,
+              "u_noresp must lie below the effective drive_effort_max (§7 watch 1)");
+static_assert(kDriveRollingTicks >= kDriveStillTicks,
+              "rolling (REV, DIR) must imply not stopped (CRP): N >= the still ticks");
+static_assert(kDriveRollingTicks < kDriveSignTicks, "M must exceed N (§7 watch 2)");
+static_assert(kDriveRunTicks > kDriveStillTicks,
+              "K_run must be motion, not stillness (§7 watch 4)");
+static_assert(kDriveAccelMax > 0.0f && kDriveIntegralMax >= 0.0f, "a_max > 0, I cap >= 0");
+static_assert(kDriveCmdDeadbandMps >= 0.0f && kDriveCmdDeadbandMps < kDriveVmaxRev,
+              "the AUTONOMOUS speed deadband must leave both directions a target");
+static_assert(kDriveStopTimeoutMs >= 1000.0f * kDriveVmaxFwd / kDriveAccelMax + 1000.0f,
+              "T_stop ~ v_max / a_max + 1 s (§7)");
+static_assert(kDriveKffDefault >= 0.0f && kDriveUStaticDefault >= 0.0f && kDriveKpDefault >= 0.0f &&
+                  kDriveKiDefault >= 0.0f,
+              "negative drive gains are refused (§9.3)");
 
 // ---- 04 §8 pulses (OutputArbiter, PwmOut) and relay gate -------------------------------------
 constexpr float kPulseNeutralUs = 1500.0f;   // [SPEC] "emit exactly 1.5 ms on both lines"
@@ -327,13 +416,17 @@ constexpr int kServicesMax = 6;  // [POLICY] parameter server 5 + zero 1 (§9.2)
 // The node's publishers, /mitt/dbw/status and /imu/data (RMW_UXRCE_MAX_PUBLISHERS, checked the
 // same way in src/uros/dbw_node.cpp).
 constexpr int kPublishersMax = 2;  // [POLICY] status 1 + IMU 1 (§9.2)
+// The node's subscriptions, /mitt/dbw/command only (RMW_UXRCE_MAX_SUBSCRIPTIONS, checked the same
+// way in src/uros/dbw_node.cpp).
+constexpr int kSubscriptionsMax = 1;  // [POLICY] /mitt/dbw/command (§9.2)
 // The c0 record in EEPROM keeps the Stage 0 format, so the c0 saved by Stage 0 firmware is read as
 // is (06 §8): { uint32 magic, uint16 c0, uint16 ~c0 } at this address (core/calibration/c0_record).
 constexpr int kC0RecordAddress = 0;               // [POLICY] Stage 0 src/calibration.cpp kAddr
 constexpr uint32_t kC0RecordMagic = 0x4D445A30u;  // [POLICY] "MDZ0", Stage 0 kMagic
 
 // ---- 04 §9.3 gain defaults [TUNE] and write limits [POLICY] ---------------------------------
-// Added with the steering (stage 4) and drive (stage 5) controllers (06 §8).
+// The gain defaults are in §6 (steering, stage 4) and §7 (drive, stage 5) above. Write limits
+// come with the parameter server (deferred, 06 §8 stage 4).
 
 // ---- 04 §10 IMU (ImuReader) ------------------------------------------------------------------
 // The BNO085 on Wire1 (SDA1 17, SCL1 16; docs/design/sensors.md §3), read between ticks one I2C

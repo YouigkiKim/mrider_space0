@@ -5,7 +5,8 @@
 // pure function. DbwLogic::ApplyC0() calls it at boot and on every zero, so a re-zero moves the
 // end angles, the target limits, LIM, the runaway lines and the AngleCheck range with the real
 // ends, and a board that booted without c0 gets them with its first zero (04 §4.1).
-// The MANUAL_RC stick scale (K1) joins with RC steering: it is still a pending decision (04 §11).
+// The MANUAL_RC stick scale follows the K1 default (04 §6, §11 K1): the smaller target limit, so
+// full stick gives the same angle both ways, as bench closed_loop_check does.
 //
 // Angles are in degrees, + = left (calibration.md §1.2): theta = k * wrap(raw - c0).
 
@@ -42,6 +43,9 @@ struct SteerGeometry {
   float lim_right_deg = 0.0f;
   float runaway_left_deg = 0.0f;  // runaway line: end - 0.5 deg
   float runaway_right_deg = 0.0f;
+  // MANUAL_RC stick scale K1: the angle of full stick, min(target_left, -target_right) (> 0);
+  // 0 while not calibrated (04 §6, §11 K1 default).
+  float stick_scale_deg = 0.0f;
   // AngleCheck plausible range (04 §4.1): theta_R - 3 deg ... theta_L + 3 deg.
   float check_min_deg = 0.0f;
   float check_max_deg = 0.0f;

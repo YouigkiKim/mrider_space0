@@ -105,9 +105,9 @@ bool Session::CreateSupport() {
          RMW_RET_OK;
 }
 
-// The last creation step: the executor with DbwNode's handles (one, the zero service, at stage 3;
-// 06 §5.5). No XRCE request: rclc_executor_init() allocates the handle array and
-// rclc_executor_prepare() the wait set, so both allocations happen here in CREATING and not at
+// The last creation step: the executor with DbwNode's handles (two: the zero service and the
+// command subscription; 06 §5.5). No XRCE request: rclc_executor_init() allocates the handle array
+// and rclc_executor_prepare() the wait set, so both allocations happen here in CREATING and not at
 // the first spin (06 §1 rule 8; rclc/executor.h).
 bool Session::CreateExecutor() {
   executor_ = rclc_executor_get_zero_initialized_executor();

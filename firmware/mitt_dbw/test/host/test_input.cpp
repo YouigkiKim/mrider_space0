@@ -2,26 +2,31 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Input judgement (04 §4): AngleCheck (§4.1), WheelSpeed (§7), IbusDecoder and RcInput (§4.2),
-// EstopSense (§4.3). The Stage 0 cases of test_sensors.cpp that still apply are here, rewritten
-// for the 04 rules (the range is now theta_R - 3 .. theta_L + 3 deg, the rate limit scales with
-// dt, time is 64-bit, no c0 is "not calibrated"). CommandFreshness joins in stage 5.
+// EstopSense (§4.3), CommandFreshness and the command mailbox (§4.4, 06 §5.6). The Stage 0 cases
+// of test_sensors.cpp that still apply are here, rewritten for the 04 rules (the range is now
+// theta_R - 3 .. theta_L + 3 deg, the rate limit scales with dt, time is 64-bit, no c0 is "not
+// calibrated").
 //   ./test/host/run_host_tests.sh
 
 #include <math.h>
 #include <stdint.h>
 
+#include <limits>
 #include <optional>
+#include <vector>
 
 #include "check.h"
 #include "config/mitt_config.h"
 #include "core/calibration/steer_geometry.h"
 #include "core/input/angle_check.h"
+#include "core/input/command_freshness.h"
 #include "core/input/estop_sense.h"
 #include "core/input/ibus_decoder.h"
 #include "core/input/rc_input.h"
 #include "core/input/wheel_speed.h"
 #include "core/tick_data.h"
 #include "core/types.h"
+#include "sim/drive_wheel.h"
 #include "sim/ibus_frames.h"
 #include "sim/vehicle_fixture.h"
 
@@ -31,6 +36,10 @@ using mitt::config::kTickUs;
 using mitt::core::AngleCheck;
 using mitt::core::AngleOut;
 using mitt::core::AngleSample;
+using mitt::core::CommandFreshness;
+using mitt::core::CommandMailbox;
+using mitt::core::CommandOut;
+using mitt::core::CommandSample;
 using mitt::core::ComputeSteerGeometry;
 using mitt::core::EstopOut;
 using mitt::core::EstopPhase;
@@ -39,12 +48,14 @@ using mitt::core::I2cStatus;
 using mitt::core::IbusDecoder;
 using mitt::core::kRadPerDeg;
 using mitt::core::LayerB;
+using mitt::core::NextCommandSeq;
 using mitt::core::RcInput;
 using mitt::core::RcOut;
 using mitt::core::SwcPos;
 using mitt::core::VehicleParams;
 using mitt::core::WheelOut;
 using mitt::core::WheelSpeed;
+using DriveWheelStuck = mitt::test::DriveWheel::Stuck;
 using mitt::test::Failed;
 using mitt::test::Good;
 using mitt::test::IbusBytes;
@@ -498,6 +509,291 @@ void test_first_samples_use_the_time_since_boot() {
   out = wheel.Update(7, 1000 + kTickUs);
   CHECK(out.net_ticks == 2);
   CHECK(Near(out.speed_mps, 2 * kMetersPerTick / (kTickUs * 1e-6f), 1e-3f));
+}
+
+// The drive watches' two values (04 §7 watches 3 and 4). Ticks 50 ms apart, count i^2: at i = 10
+// (500 ms) the window reaches back to i = 6 (300 ms) and the window before to i = 2 (100 ms).
+void test_wheel_prev_window_net_ticks() {
+  for (int8_t sign : {int8_t{1}, int8_t{-1}}) {
+    WheelSpeed wheel(kMetersPerTick, sign);
+    WheelOut out;
+    for (int i = 0; i <= 10; ++i) out = wheel.Update(i * i, 50000u * static_cast<uint64_t>(i));
+    CHECK(out.net_ticks == sign * (100 - 36));
+    CHECK(out.prev_net_ticks == sign * (36 - 4));
+  }
+  // Too little history: the window before is empty until a sample one window older than the
+  // window's start is stored.
+  WheelSpeed fresh(kMetersPerTick, 1);
+  WheelOut out = fresh.Update(5, 1000);
+  CHECK(out.prev_net_ticks == 0);
+  for (int i = 1; i <= 4; ++i) out = fresh.Update(5 + i, 1000 + 50000u * static_cast<uint64_t>(i));
+  CHECK(out.net_ticks == 4);  // 200 ms back: the first sample
+  CHECK(out.prev_net_ticks == 0);
+  // At 36 ticks/s, then held: once this window is still, the one before still shows the run.
+  WheelSpeed wheel(kMetersPerTick, 1);
+  uint64_t now = 0;
+  out = Run(wheel, now, 1000, [](double s) { return int32_t(floor(36.0 * s)); });
+  CHECK(out.prev_net_ticks >= 6 && out.prev_net_ticks <= 8);  // ~7.2 ticks per 200 ms
+  const int32_t held = int32_t(floor(36.0 * static_cast<double>(now) * 1e-6));
+  out = Run(wheel, now, 210, [held](double) { return held; });
+  CHECK(out.stopped);
+  CHECK(out.net_ticks == 0);
+  CHECK(out.prev_net_ticks >= 6 && out.prev_net_ticks <= 8);
+  out = Run(wheel, now, 210, [held](double) { return held; });
+  CHECK(out.prev_net_ticks == 0);
+}
+
+// One channel stuck (sim/drive_wheel.h): the count goes +1, -1, +1 ... while the wheel turns, so
+// the direction changes at every edge of the other channel and the net stays within 1 tick.
+void test_wheel_direction_changes_count_a_stuck_channel() {
+  // By hand: up, up, down, up, still, down.
+  WheelSpeed wheel(kMetersPerTick, 1);
+  const int32_t counts[] = {0, 1, 2, 1, 2, 2, 1};
+  WheelOut out;
+  uint64_t now = 0;
+  for (int32_t c : counts) {
+    now += kTickUs;
+    out = wheel.Update(c, now);
+  }
+  CHECK(out.dir_changes == 3);  // + + - + (0) -: the zero difference is not a direction
+  // The other channel's edges come every 2 ticks: 1.0 m/s = 56 ticks/s gives ~5.6 edges per
+  // window, more than K + 1 = 3 (watch 3 sees it); 0.5 m/s gives 2-3, so K = 2 is not passed
+  // there and watches 1 and 4 catch that case instead (test_drive.cpp).
+  for (float speed : {1.0f, 0.5f}) {
+    for (DriveWheelStuck stuck :
+         {DriveWheelStuck::kAHigh, DriveWheelStuck::kALow, DriveWheelStuck::kBHigh,
+          DriveWheelStuck::kBLow, DriveWheelStuck::kNone}) {
+      mitt::test::DriveWheel dw;
+      dw.stuck = stuck;
+      dw.forced_speed = speed;
+      WheelSpeed ws(kMetersPerTick, 1);
+      uint64_t t = 0;
+      int min_changes = 1000;
+      int max_changes = 0;
+      bool always_stopped = true;
+      for (int i = 0; i < 400; ++i) {
+        dw.Step(0.0f, kTickUs * 1e-6f);
+        t += kTickUs;
+        const WheelOut w = ws.Update(dw.Count(), t);
+        if (t < 400000u) continue;  // two full windows first
+        if (w.dir_changes < min_changes) min_changes = w.dir_changes;
+        if (w.dir_changes > max_changes) max_changes = w.dir_changes;
+        always_stopped = always_stopped && w.stopped;
+      }
+      if (stuck == DriveWheelStuck::kNone) {
+        CHECK(max_changes == 0);
+        CHECK(!always_stopped);
+      } else if (speed == 1.0f) {
+        CHECK(min_changes > mitt::config::kDriveDirChanges);
+        CHECK(always_stopped);
+      } else {
+        CHECK(min_changes >= 1 && max_changes <= mitt::config::kDriveDirChanges);
+        CHECK(always_stopped);
+      }
+    }
+  }
+}
+
+// The larger ring (two windows) leaves the window of 04 §7 as it was: net, speed and stopped
+// against a brute-force reference over the whole history, with late ticks mixed in; the window
+// before and the direction changes too.
+void test_wheel_current_window_unchanged_by_the_larger_ring() {
+  WheelSpeed wheel(kMetersPerTick, 1);
+  std::vector<uint64_t> times;
+  std::vector<int32_t> counts;
+  const uint64_t window_us = uint64_t{mitt::config::kDriveWindowMs} * 1000u;
+  const uint32_t dts[] = {kTickUs, kTickUs, kTickUs, kTickUs, 2 * kTickUs, 20000u, 50000u};
+  uint32_t lcg = 777u;
+  uint64_t now = 0;
+  int32_t count = 1000;
+  bool all_same = true;
+  for (int i = 0; i < 3000; ++i) {
+    lcg = lcg * 1103515245u + 12345u;
+    now += dts[(lcg >> 16) % 7u];
+    lcg = lcg * 1103515245u + 12345u;
+    count += static_cast<int32_t>((lcg >> 16) % 6u) - 2;  // -2 .. +3 per tick
+    times.push_back(now);
+    counts.push_back(count);
+    const WheelOut out = wheel.Update(count, now);
+    // Reference: the newest sample at least a window old, else the oldest; then the same from it.
+    const size_t newest = times.size() - 1;
+    size_t ref = newest;
+    for (size_t k = newest; k-- > 0;) {
+      ref = k;
+      if (now - times[k] >= window_us) break;
+    }
+    size_t ref2 = ref;
+    for (size_t k = ref; k-- > 0;) {
+      ref2 = k;
+      if (times[ref] - times[k] >= window_us) break;
+    }
+    const int32_t net = counts[newest] - counts[ref];
+    const uint64_t span = now - times[ref];
+    const float speed =
+        span > 0 ? static_cast<float>(net) * kMetersPerTick / (static_cast<float>(span) * 1e-6f)
+                 : 0.0f;
+    int32_t changes = 0;
+    int32_t last_dir = 0;
+    for (size_t k = ref + 1; k <= newest; ++k) {
+      const int32_t d = counts[k] - counts[k - 1];
+      const int32_t dir = d > 0 ? 1 : (d < 0 ? -1 : 0);
+      if (dir != 0) {
+        if (last_dir != 0 && dir != last_dir) ++changes;
+        last_dir = dir;
+      }
+    }
+    const bool same = out.net_ticks == net && out.speed_mps == speed &&
+                      out.stopped == ((net < 0 ? -net : net) <= mitt::config::kDriveStillTicks) &&
+                      out.prev_net_ticks == counts[ref] - counts[ref2] &&
+                      out.dir_changes == changes;
+    all_same = all_same && same;
+  }
+  CHECK(all_same);
+  CHECK(WheelSpeed::kRing == 87u);
+}
+
+// ---- CommandFreshness (04 §4.4) ---------------------------------------------------------------
+
+constexpr uint64_t kStaleUs = uint64_t{mitt::config::kCommandStaleMs} * 1000u;
+
+CommandSample Cmd(uint32_t seq, float steer = 0.0f, float speed = 0.0f) {
+  CommandSample c;
+  c.seq = seq;
+  c.steering_angle = steer;
+  c.speed = speed;
+  return c;
+}
+
+void test_command_never_received_is_stale() {
+  CommandFreshness cf;
+  for (uint64_t t = 0; t < 3000000u; t += kTickUs) {
+    const CommandOut out = cf.Update(CommandSample{}, t);
+    CHECK(!out.fresh);
+    CHECK(out.stale);
+  }
+}
+
+void test_command_is_fresh_until_500_ms_after_the_last_new_seq_and_stale_at_500() {
+  CommandFreshness cf;
+  const uint64_t t0 = 1234567;
+  CHECK(cf.Update(Cmd(1), t0).fresh);
+  CHECK(cf.Update(Cmd(1), t0 + kStaleUs - 1).fresh);
+  CHECK(!cf.Update(Cmd(1), t0 + kStaleUs - 1).stale);
+  const CommandOut at = cf.Update(Cmd(1), t0 + kStaleUs);  // exactly 500 ms: the stopping side
+  CHECK(!at.fresh);
+  CHECK(at.stale);
+  // A new one: fresh again at once, for another 500 ms from it.
+  CHECK(cf.Update(Cmd(2), t0 + 2 * kStaleUs).fresh);
+  CHECK(cf.Update(Cmd(2), t0 + 3 * kStaleUs - 1).fresh);
+  CHECK(!cf.Update(Cmd(2), t0 + 3 * kStaleUs).fresh);
+  // seq wraps: the callback skips 0, and any change counts as new.
+  CHECK(cf.Update(Cmd(0xFFFFFFFFu), t0 + 4 * kStaleUs).fresh);
+  CHECK(cf.Update(Cmd(1), t0 + 5 * kStaleUs - 1000).fresh);
+  CHECK(cf.Update(Cmd(1), t0 + 5 * kStaleUs + kStaleUs - 1001).fresh);
+  CHECK(!cf.Update(Cmd(1), t0 + 6 * kStaleUs - 1000).fresh);
+}
+
+void test_same_seq_does_not_refresh() {
+  CommandFreshness cf;
+  CHECK(cf.Update(Cmd(7, 0.1f, 0.5f), 0).fresh);
+  bool fresh_until = true;
+  uint64_t t = 0;
+  for (; t + kTickUs < kStaleUs; t += kTickUs)
+    fresh_until = fresh_until && cf.Update(Cmd(7), t).fresh;
+  CHECK(fresh_until);
+  for (t = kStaleUs; t < 5 * kStaleUs; t += kTickUs) CHECK(!cf.Update(Cmd(7), t).fresh);
+  // A board that never received one keeps "none": seq 0 is never new.
+  CommandFreshness none;
+  CHECK(!none.Update(Cmd(0, 0.3f, 1.0f), 100).fresh);
+}
+
+void test_command_values_pass_through() {
+  CommandFreshness cf;
+  CommandOut out = cf.Update(Cmd(1, 1.2f, -3.0f), 0);  // beyond the contract and the caps
+  CHECK(out.steering_angle_rad == 1.2f);
+  CHECK(out.speed_mps == -3.0f);
+  out = cf.Update(Cmd(1, 1.2f, -3.0f), kStaleUs);  // stale: the values are still shown
+  CHECK(out.stale);
+  CHECK(out.steering_angle_rad == 1.2f);
+  CHECK(out.speed_mps == -3.0f);
+}
+
+// ---- CommandMailbox (06 §5.6, the subscription callback's decision) ---------------------------
+
+void test_mailbox_starts_as_none() {
+  const CommandMailbox box;
+  CHECK(box.sample().seq == 0);
+  CHECK(box.sample().steering_angle == 0.0f);
+  CHECK(box.sample().speed == 0.0f);
+  CHECK(box.rejects() == 0);
+  CommandFreshness cf;  // the tick sees "nothing received"
+  CHECK(!cf.Update(box.sample(), 1000).fresh);
+}
+
+void test_finite_command_is_stored_and_raises_seq() {
+  CommandMailbox box;
+  CHECK(box.Offer(0.2f, -0.4f));
+  CHECK(box.sample().seq == 1);
+  CHECK(box.sample().steering_angle == 0.2f);
+  CHECK(box.sample().speed == -0.4f);
+  CHECK(box.Offer(5.0f, 9.0f));  // beyond the contract and the caps: the controllers clamp
+  CHECK(box.sample().seq == 2);
+  CHECK(box.sample().steering_angle == 5.0f);
+  CHECK(box.sample().speed == 9.0f);
+  CHECK(box.Offer(0.2f, -0.4f));  // the same values again are a new command
+  CHECK(box.sample().seq == 3);
+  CHECK(box.rejects() == 0);
+}
+
+void test_nan_or_inf_command_is_dropped_and_counted() {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  CommandMailbox box;
+  CHECK(box.Offer(0.1f, 0.3f));
+  CommandFreshness cf;
+  const uint64_t t0 = 1000;
+  CHECK(cf.Update(box.sample(), t0).fresh);
+  struct Bad {
+    float steer;
+    float speed;
+  };
+  uint32_t n = 0;
+  for (const Bad b :
+       {Bad{nan, 0.3f}, Bad{0.1f, nan}, Bad{inf, 0.3f}, Bad{0.1f, -inf}, Bad{nan, inf}}) {
+    CHECK(!box.Offer(b.steer, b.speed));
+    CHECK(box.rejects() == ++n);
+    CHECK(box.sample().seq == 1);  // nothing stored: the old values, the old seq
+    CHECK(box.sample().steering_angle == 0.1f);
+    CHECK(box.sample().speed == 0.3f);
+  }
+  // A stream of rejected commands is no stream: stale 500 ms after the last good one.
+  CHECK(!cf.Update(box.sample(), t0 + kStaleUs).fresh);
+  // A good one after them is stored as usual.
+  CHECK(box.Offer(-0.2f, 0.0f));
+  CHECK(box.sample().seq == 2);
+  CHECK(box.rejects() == n);
+  CHECK(cf.Update(box.sample(), t0 + kStaleUs + 1).fresh);
+}
+
+void test_seq_skips_0_on_wrap() {
+  // Offer() takes its next seq from NextCommandSeq(); 2^32 Offer() calls (~2.7 years at 50 Hz)
+  // would take too long here, so the step is checked on its own.
+  CHECK(NextCommandSeq(0) == 1);
+  CHECK(NextCommandSeq(1) == 2);
+  CHECK(NextCommandSeq(0xFFFFFFFEu) == 0xFFFFFFFFu);
+  CHECK(NextCommandSeq(0xFFFFFFFFu) == 1);  // never 0: 0 is "none since boot"
+  CommandMailbox box;
+  for (uint32_t i = 1; i <= 1000; ++i) {
+    CHECK(box.Offer(0.0f, 0.0f));
+    CHECK(box.sample().seq == i);
+  }
+  // Across the wrap the tick still sees a new command: 0xFFFFFFFF -> 1 is a change, and a
+  // freshness that had seen 0xFFFFFFFF stays fresh for 500 ms from the next one.
+  CommandFreshness cf;
+  CHECK(cf.Update(Cmd(0xFFFFFFFFu), 0).fresh);
+  CHECK(cf.Update(Cmd(NextCommandSeq(0xFFFFFFFFu)), kStaleUs - 1).fresh);
+  CHECK(cf.Update(Cmd(NextCommandSeq(0xFFFFFFFFu)), 2 * kStaleUs - 2).fresh);
+  CHECK(!cf.Update(Cmd(NextCommandSeq(0xFFFFFFFFu)), 2 * kStaleUs - 1).fresh);
 }
 
 // ---- IbusDecoder ------------------------------------------------------------------------------
@@ -1173,6 +1469,9 @@ int main() {
   RUN_TEST(test_speed_returns_to_zero_one_window_after_stopping);
   RUN_TEST(test_window_is_at_least_200_ms_with_late_ticks);
   RUN_TEST(test_first_samples_use_the_time_since_boot);
+  RUN_TEST(test_wheel_prev_window_net_ticks);
+  RUN_TEST(test_wheel_direction_changes_count_a_stuck_channel);
+  RUN_TEST(test_wheel_current_window_unchanged_by_the_larger_ring);
   RUN_TEST(test_ibus_resyncs_on_the_header_after_junk);
   RUN_TEST(test_ibus_bad_checksum_is_counted_and_keeps_the_last_channels);
   RUN_TEST(test_ibus_fresh_decoder_has_no_channels);
@@ -1209,5 +1508,13 @@ int main() {
   RUN_TEST(test_high_must_last_20_ms_to_leave_pressed);
   RUN_TEST(test_low_in_holdoff_starts_the_holdoff_over);
   RUN_TEST(test_released_1_s_after_holdoff_begins);
+  RUN_TEST(test_command_never_received_is_stale);
+  RUN_TEST(test_command_is_fresh_until_500_ms_after_the_last_new_seq_and_stale_at_500);
+  RUN_TEST(test_same_seq_does_not_refresh);
+  RUN_TEST(test_command_values_pass_through);
+  RUN_TEST(test_mailbox_starts_as_none);
+  RUN_TEST(test_finite_command_is_stored_and_raises_seq);
+  RUN_TEST(test_nan_or_inf_command_is_dropped_and_counted);
+  RUN_TEST(test_seq_skips_0_on_wrap);
   return TestSummary("test_input");
 }

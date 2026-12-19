@@ -1,7 +1,8 @@
 // Copyright 2026 MRider contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// DbwNode (04 §9.2): the node's entities, the DbwStatus and Imu messages and the zero service.
+// DbwNode (04 §9.2): the node's entities, the DbwStatus and Imu messages, the zero service and the
+// command mailbox.
 //   - Its entities are created one per loop pass by uros::Session (CreateStep), each XRCE request
 //     within the entity creation timeout Session set (20 ms, 04 §3.2), and destroyed by Session
 //     with the destroy timeout already 0.
@@ -24,14 +25,28 @@
 //     it calls ZeroHandler::OnZeroRequest() (app::Firmware: checks, EEPROM write, read-back,
 //     06 §5.5) and copies the reply into the response. Request, response and reply text are
 //     members (static storage inside app::Firmware), filled without allocation (06 §1 rule 8).
+//   - /mitt/dbw/command, mitt_msgs/DbwCommand (04 §4.4, 06 §5.6): a best-effort subscription,
+//     one creation step of three XRCE requests (topic, subscriber, datareader), <= 60 ms like a
+//     publisher. Best-effort because a late command is worth nothing and a reliable stream would
+//     resend: freshness is judged per tick (core::CommandFreshness). The callback runs inside the
+//     executor spin, between ticks, so it never meets a tick half-way: it only hands the two
+//     values to core::CommandMailbox::Offer(), which stores a finite command and adds 1 to its
+//     seq (0 is skipped after a wrap) or drops one with a NaN or an infinity and counts it
+//     (cmd_rejects, for the P0 diagnostics); the PC tests cover that decision (test_input). The
+//     tick reads the mailbox with PeekCommand(), which does not empty it. The mailbox is set to
+//     "none" once, in Begin() at boot, never when a session is rebuilt: that would make seq look
+//     new and an old value live for another 500 ms (06 §5.6). CreateStep(), AddToExecutor() and
+//     Destroy() must not touch it (checked by review: uros is not built on the PC). The stamp
+//     field is not read.
 //
-// STAGE 3 + IMU (06 §8): the node, /mitt/dbw/status, /imu/data and the zero service; one executor
-// handle (publishers need none). Stage 0's /mitt/dbw/debug topic is gone: no new topics
-// (04 §9.3). The command subscription comes with stage 5; the executor grows to 7 handles with the
-// parameter server (stage 4) and the subscription (06 §5.5, §8).
+// STAGE 5 (06 §8): the node, /mitt/dbw/status, /imu/data, the zero service and the command
+// subscription; two executor handles (publishers need none). Stage 0's /mitt/dbw/debug topic is
+// gone: no new topics (04 §9.3). The parameter server (5 more handles, 7 in all, 06 §5.5) is
+// deferred.
 
 #pragma once
 
+#include <mitt_msgs/msg/dbw_command.h>
 #include <mitt_msgs/msg/dbw_status.h>
 #include <rcl/rcl.h>
 #include <rclc/executor.h>
@@ -41,6 +56,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/input/command_freshness.h"
 #include "core/link/stamp_clock.h"
 #include "core/tick_data.h"
 #include "uros/handlers.h"
@@ -49,9 +65,9 @@ namespace mitt::uros {
 
 class DbwNode {
  public:
-  // The node, the status publisher, the IMU publisher, the zero service.
-  static constexpr uint8_t kCreateSteps = 4;
-  static constexpr size_t kExecutorHandles = 1;  // the zero service
+  // The node, the status publisher, the IMU publisher, the zero service, the command subscription.
+  static constexpr uint8_t kCreateSteps = 5;
+  static constexpr size_t kExecutorHandles = 2;  // the zero service, the command subscription
   // "rejected: " plus a core::ToText() reason (< 80 characters), or the saved c0 line.
   static constexpr size_t kZeroTextBytes = 96;
   // /imu/data header.frame_id, config::kImuFrameId and its NUL (checked in dbw_node.cpp).
@@ -84,9 +100,16 @@ class DbwNode {
   // Once per sample hal::ImuReader released (04 §10). Does nothing unless CONNECTED and synced.
   void PublishImu(const core::ImuSample& sample);
 
+  // Tick step 1 (06 §5.2): the latest command, without emptying the mailbox.
+  core::CommandSample PeekCommand() const { return mailbox_.sample(); }
+  // Commands dropped because a value was not finite, since boot (P0 diagnostic cmd_rejects).
+  uint32_t cmd_rejects() const { return mailbox_.rejects(); }
+
  private:
   // rclc service callback with context (rclc_service_callback_with_context_t).
   static void OnZero(const void* request, void* response, void* context);
+  // rclc subscription callback with context (rclc_subscription_callback_with_context_t).
+  static void OnCommand(const void* msg, void* context);
   void FillZeroResponse(const ZeroReply& reply, std_srvs__srv__Trigger_Response& response);
 
   ZeroHandler& handler_;  // app::Firmware
@@ -97,17 +120,21 @@ class DbwNode {
   rcl_publisher_t status_pub_{};
   rcl_publisher_t imu_pub_{};
   rcl_service_t zero_srv_{};
+  rcl_subscription_t cmd_sub_{};
   bool node_ok_ = false;
   bool status_ok_ = false;
   bool imu_ok_ = false;
   bool zero_ok_ = false;
+  bool cmd_ok_ = false;
 
   mitt_msgs__msg__DbwStatus status_msg_{};
   sensor_msgs__msg__Imu imu_msg_{};
   char imu_frame_[kImuFrameBytes] = {};  // imu_msg_.header.frame_id points here
   std_srvs__srv__Trigger_Request zero_req_{};
   std_srvs__srv__Trigger_Response zero_res_{};
-  char zero_text_[kZeroTextBytes] = {};  // the response message points here
+  char zero_text_[kZeroTextBytes] = {};   // the response message points here
+  mitt_msgs__msg__DbwCommand cmd_msg_{};  // the executor takes each command into this
+  core::CommandMailbox mailbox_;          // 06 §5.6: set at boot only (Begin())
 };
 
 }  // namespace mitt::uros

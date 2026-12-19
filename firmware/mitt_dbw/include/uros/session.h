@@ -14,11 +14,13 @@
 //                              (<= 20 ms), the status publisher three -- topic, publisher,
 //                              datawriter -- so its step can wait up to 60 ms, the /imu/data
 //                              publisher three too (<= 60 ms), the zero service one (the
-//                              replier, <= 20 ms). ESTOP-NEUTRAL only, far under the 250 ms
-//                              watchdog
+//                              replier, <= 20 ms), the command subscription three (topic,
+//                              subscriber, datareader, <= 60 ms). ESTOP-NEUTRAL only, far
+//                              under the 250 ms watchdog
 //   executor (last step)       no XRCE request: memory for the handles and the wait set only
 //   first time sync            20 ms, up to 3 passes; periodic time sync 10 ms
-//   spin (CONNECTED only)      timeout 0: takes what has arrived and runs the callbacks. A
+//   spin (CONNECTED only)      timeout 0: takes what has arrived and runs the callbacks (the
+//                              command callback only copies into the mailbox). A
 //                              service reply waits for the agent's acknowledgement at most
 //                              10 ms (config::kServiceReplyTimeoutMs, set by DbwNode when the
 //                              service is created). The zero service may write EEPROM, with
@@ -31,11 +33,12 @@
 // from stage 3 on (DbwLogic::EstopNeutral()).
 // Owns the StampClock (06 §4.1): a successful sync hands it the offset session time - boot time.
 // The domain ID, 10 + N (software.md §3.4), comes from app through the constructor.
-// Owns the executor too: it spins it, and from stage 4 on it holds the handles of DbwNode and
-// of the parameter server, both created before it.
+// Owns the executor too: it spins it, and it holds the handles of DbwNode (and of the parameter
+// server once it exists), all created before it.
 //
-// STAGE 3 + IMU (06 §8): the entities are DbwNode's node, status publisher, /imu/data publisher
-// and zero service; the executor has DbwNode's one handle (7 by stage 5, 06 §5.5).
+// STAGE 5 (06 §8): the entities are DbwNode's node, status publisher, /imu/data publisher, zero
+// service and command subscription; the executor has DbwNode's two handles (7 with the deferred
+// parameter server, 06 §5.5).
 
 #pragma once
 

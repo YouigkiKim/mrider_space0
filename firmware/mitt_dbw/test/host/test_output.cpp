@@ -16,6 +16,7 @@
 
 #include "check.h"
 #include "config/mitt_config.h"
+#include "core/control/gains.h"
 #include "core/dbw_logic.h"
 #include "core/output_arbiter.h"
 #include "core/supervisor.h"
@@ -89,6 +90,7 @@ void test_default_tick_inputs_are_the_safe_side() {
   CHECK(!in.estop_high);  // pressed
   CHECK(in.ibus.size == 0);
   CHECK(!in.link_up);
+  CHECK(in.command.seq == 0);      // no command: CommandFreshness says stale
   CHECK(BootInputs{}.estop_high);  // the hold-off: the side that waits
 }
 
@@ -147,17 +149,33 @@ struct ArbiterRig {
   ActuatorOut out;
 };
 
-void test_stage3_ceilings_let_no_effort_through() {
-  CHECK(mitt::config::kSteerEffortCeiling == 0.0f);  // 06 §8: no controller at stage 3
-  CHECK(mitt::config::kDriveEffortCeiling == 0.0f);
+// The ceilings are [MEASURE] fractions of the pulse swing (04 §6, §7, §8.1); the default steering
+// gains never exceed them, and the arbiter holds any effort to them. True with the shipped 0 and
+// with a bench value alike.
+void test_ceilings_are_fractions_and_default_gains_stay_below_them() {
+  using mitt::config::kDriveEffortCeiling;
+  using mitt::config::kSteerEffortCeiling;
+  CHECK(kSteerEffortCeiling >= 0.0f && kSteerEffortCeiling <= 1.0f);
+  CHECK(kDriveEffortCeiling >= 0.0f && kDriveEffortCeiling <= 1.0f);
+  CHECK(mitt::core::DefaultGains().steer.effort_max <= kSteerEffortCeiling);
+  CHECK(mitt::core::DefaultGains().drive.effort_max <= kDriveEffortCeiling);
+  // 0 < effort_max only once the bench raised the ceiling; with 0 the loop is disabled.
+  CHECK(mitt::core::DefaultGains().steer.effort_max ==
+        (kSteerEffortCeiling < mitt::config::kSteerEffortMaxDefault
+             ? kSteerEffortCeiling
+             : mitt::config::kSteerEffortMaxDefault));
+  CHECK(mitt::core::DefaultGains().drive.effort_max ==
+        (kDriveEffortCeiling < mitt::config::kDriveEffortMaxDefault
+             ? kDriveEffortCeiling
+             : mitt::config::kDriveEffortMaxDefault));
   ArbiterRig rig;
   rig.Arm();
   const ActuatorOut a =
       rig.Step(Sup(SupervisorState::kManualRc), EstopPhase::kReleased, LayerB::kOff, 1.0f, -1.0f);
   CHECK(!a.steer.neutral);  // computed ...
   CHECK(!a.drive.neutral);
-  CHECK(a.steer.us == 1500.0f);  // ... and exactly 1500 us
-  CHECK(a.drive.us == 1500.0f);
+  CHECK(Near(a.steer.us, 1500.0f + kSteerEffortCeiling * 500.0f));  // ... and held to the ceiling
+  CHECK(Near(a.drive.us, 1500.0f - kDriveEffortCeiling * 500.0f));
 }
 
 void test_pulses_are_the_neutral_constant_when_04_8_1_says_so() {
@@ -281,7 +299,7 @@ void test_drop_after_40_ms_of_neutral_already_is_low_at_once() {
 }
 
 void test_a_computed_1500_is_not_the_neutral_constant() {
-  // MANUAL_RC at stage 3 writes a computed 1500 us: the 40 ms start at the drop.
+  // MANUAL_RC with zero effort writes a computed 1500 us: the 40 ms start at the drop.
   ArbiterRig rig;
   rig.Arm(500);
   rig.Step(Sup(SupervisorState::kEstopNeutral, false, /*drop=*/true));
@@ -377,7 +395,7 @@ int main() {
   RUN_TEST(test_pulse_is_1500_plus_effort_times_500_within_1000_2000_us);
   RUN_TEST(test_effort_is_limited_to_its_ceiling);
   RUN_TEST(test_effort_that_is_not_a_number_gives_the_neutral_constant);
-  RUN_TEST(test_stage3_ceilings_let_no_effort_through);
+  RUN_TEST(test_ceilings_are_fractions_and_default_gains_stay_below_them);
   RUN_TEST(test_pulses_are_the_neutral_constant_when_04_8_1_says_so);
   RUN_TEST(test_centering_computes_steering_and_holds_drive_neutral);
   RUN_TEST(test_gate_is_low_at_boot_and_goes_high_only_by_arm);

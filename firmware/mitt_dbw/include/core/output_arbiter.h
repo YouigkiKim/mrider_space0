@@ -30,8 +30,10 @@
 // A computed pulse of exactly 1500 us is not the neutral constant and does not count toward the
 // 40 ms: only the constant is what the driver learned.
 //
-// STAGE 3 (06 §8): no controller, so DbwLogic passes effort 0 and both ceilings are 0; CENTERING
-// is never entered. Stages 4-5 pass SteerOut/DriveOut effort here; this block does not change.
+// DbwLogic passes SteerOut::effort and DriveOut::effort; in CENTERING the steering is computed
+// and the drive is the neutral constant (DriveControl gives 0 there too). With the shipped
+// ceilings (0) a computed pulse is exactly 1500 us: the ceilings are [MEASURE] values that the
+// bench raises (config/mitt_config.h §6, §7).
 
 #pragma once
 

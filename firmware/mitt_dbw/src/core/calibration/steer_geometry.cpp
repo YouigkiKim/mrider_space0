@@ -45,6 +45,12 @@ SteerGeometry ComputeSteerGeometry(const VehicleParams& vehicle, std::optional<u
   g.lim_right_deg = g.theta_right_deg + config::kSteerLimInsetDeg;
   g.runaway_left_deg = g.theta_left_deg - config::kSteerRunawayInsetDeg;
   g.runaway_right_deg = g.theta_right_deg + config::kSteerRunawayInsetDeg;
+  if (g.valid) {
+    const float left = g.target_left_deg;
+    const float right = -g.target_right_deg;
+    const float scale = left < right ? left : right;
+    g.stick_scale_deg = scale > 0.0f ? scale : 0.0f;  // ends within 1.5 deg of 0: no stick at all
+  }
   g.check_min_deg = g.theta_right_deg - config::kAngleRangeMarginDeg;
   g.check_max_deg = g.theta_left_deg + config::kAngleRangeMarginDeg;
   return g;

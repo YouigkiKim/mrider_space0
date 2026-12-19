@@ -9,16 +9,19 @@
 // It implements uros::ZeroHandler (06 §4.1, §5.5): the zero service callback reaches the
 // decisions (core::DbwLogic) and the EEPROM (hal::C0Store) only through OnZeroRequest().
 //
-// STAGE 3 + IMU (06 §8 "stop and arm path", then the IMU): every tick reads the steering angle
-// sensor (the AS5600 or the pot, config::kSteerSensor), the drive encoder, the E-stop sense
-// (pin 20) and the i-BUS bytes (Serial3), and core::DbwLogic runs the input blocks,
-// the Supervisor and the OutputArbiter. The relay gate (pin 21) goes HIGH only by an RC arm (SwC
-// KILL -> MANUAL); there is no controller yet, so the pulses are the neutral constant or a
-// computed 1500 us. /mitt/dbw/status goes out over micro-ROS in ROS domain 10 + N, and the zero
-// service /mitt/dbw/zero_steering saves c0. Between ticks the BNO085 on Wire1 is read one I2C
-// step at a time, only in the time left before the next tick, and /imu/data goes out; the IMU
-// never informs the Supervisor (04 §10). Commands and parameters come in later stages (06 §8
-// rules between stages).
+// STAGE 5 + IMU (06 §8 "drive and autonomous", after the steering loop and the IMU): every tick
+// reads the steering angle sensor (the AS5600 or the pot, config::kSteerSensor), the drive
+// encoder, the E-stop sense (pin 20), the i-BUS bytes (Serial3) and the command mailbox
+// (/mitt/dbw/command), and core::DbwLogic runs the input blocks, the Supervisor, the steering and
+// drive loops and the OutputArbiter. The relay gate (pin 21) goes HIGH only by an RC arm (SwC
+// KILL -> MANUAL); SwC MANUAL -> AUTO with a fresh command enters AUTONOMOUS. The loops run with
+// core::DefaultGains() only when the bench has enabled them (config::kSteerSensorUsed and the
+// effort ceilings); as shipped both are disabled, there is no CENTERING, and the pulses are the
+// neutral constant or a computed 1500 us. /mitt/dbw/status goes out over micro-ROS in ROS domain
+// 10 + N, and the zero service /mitt/dbw/zero_steering saves c0. Between ticks the BNO085 on Wire1
+// is read one I2C step at a time, only in the time left before the next tick, and /imu/data goes
+// out; the IMU never informs the Supervisor (04 §10). Commands: stage 5. Parameters: deferred
+// (06 §8 rules between stages).
 
 #pragma once
 

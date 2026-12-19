@@ -91,6 +91,28 @@ void test_rezero_moves_limits() {
   CHECK(Near(b.check_min_deg - a.check_min_deg, shift));
 }
 
+// K1 default (04 §6, §11): full stick = the smaller target limit, the same angle both ways. It
+// follows a re-zero like every other line.
+void test_stick_scale_is_the_smaller_target_limit_and_follows_a_rezero() {
+  const SteerGeometry g = ComputeSteerGeometry(Vehicle2Like(), kC0);
+  CHECK(Near(g.stick_scale_deg, g.target_left_deg));  // 14.057 < 18.979
+  CHECK(Near(g.stick_scale_deg, kK * 177 - 1.5f));
+  const SteerGeometry left = ComputeSteerGeometry(Vehicle2Like(), kC0 + 40);  // ends 3.5 deg right
+  CHECK(Near(left.stick_scale_deg, left.target_left_deg));
+  CHECK(Near(left.stick_scale_deg, kK * (177 - 40) - 1.5f));  // 10.54 deg
+  const SteerGeometry right = ComputeSteerGeometry(Vehicle2Like(), kC0 - 40);
+  CHECK(Near(right.stick_scale_deg, -right.target_right_deg));  // now the right one is smaller
+  CHECK(Near(right.stick_scale_deg, kK * (233 - 40) - 1.5f));   // 15.46 deg
+  CHECK(ComputeSteerGeometry(Vehicle2Like(), std::nullopt).stick_scale_deg == 0.0f);
+  CHECK(ComputeSteerGeometry(Vehicle2Like(), 2400).stick_scale_deg == 0.0f);  // not calibrated
+  // A board that booted without c0 gets it with its first zero, through DbwLogic::ApplyC0.
+  DbwLogic logic(Vehicle2Like());
+  logic.Begin(BootInputs{std::nullopt, false});
+  CHECK(logic.geometry().stick_scale_deg == 0.0f);
+  logic.ApplyC0(kC0 + 40, false);
+  CHECK(Near(logic.geometry().stick_scale_deg, left.stick_scale_deg));
+}
+
 void test_first_zero_creates_the_limits() {
   const SteerGeometry none = ComputeSteerGeometry(Vehicle2Like(), std::nullopt);
   CHECK(!none.has_c0);
@@ -575,6 +597,7 @@ int main() {
   RUN_TEST(test_end_angles_come_from_the_raw_ends_and_c0);
   RUN_TEST(test_lines_lie_inside_each_end);
   RUN_TEST(test_rezero_moves_limits);
+  RUN_TEST(test_stick_scale_is_the_smaller_target_limit_and_follows_a_rezero);
   RUN_TEST(test_first_zero_creates_the_limits);
   RUN_TEST(test_centre_outside_the_travel_is_not_calibrated);
   RUN_TEST(test_negative_k_vehicle_has_theta_L_positive);

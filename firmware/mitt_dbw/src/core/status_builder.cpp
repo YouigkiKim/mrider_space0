@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 
+#include "core/control/steer_control.h"
 #include "core/input/angle_check.h"
 #include "core/input/wheel_speed.h"
 #include "core/tick_data.h"
@@ -27,13 +28,13 @@ DbwMode StatusBuilder::ToMode(SupervisorState state) {
 }
 
 StatusReport StatusBuilder::Build(SupervisorState state, uint16_t faults, const AngleOut& angle,
-                                  const WheelOut& wheel, const TickInputs& in) const {
+                                  const WheelOut& wheel, const SteerOut& steer,
+                                  const TickInputs& in) const {
   StatusReport r;
   r.stamp_us = in.now_us;  // taken just before the AS5600 read: the sample time
   r.steering_angle = angle.angle_rad;
-  // Stage 3: the steering loop does not exist, so it is off in every state, as in NEUTRAL and
-  // ARMING (04 §9.4). With stage 4 the loop's target replaces this where the loop runs.
-  r.steering_setpoint = angle.angle_rad;
+  // The loop's target while it runs; the measured angle while it is off (04 §9.4).
+  r.steering_setpoint = steer.loop_on ? steer.setpoint_rad : angle.angle_rad;
   r.wheel_speed = wheel.speed_mps;
   r.drive_ticks = wheel.drive_ticks;
   r.mode = ToMode(state);

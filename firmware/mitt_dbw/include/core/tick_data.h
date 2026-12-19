@@ -6,7 +6,7 @@
 // and once at boot (BootInputs, 04 §2 step 5). Each field comes with the stage that reads or
 // fills it (06 §8). Stage 2 reads the AS5600 and the drive encoder and fills the status report;
 // stage 3 adds the E-stop sense pin, the i-BUS bytes and the session state (the stop and arm
-// path). The command sample comes with stage 5.
+// path); stage 5 the command sample.
 // One more value crosses the layers, though not once per tick: the IMU sample (04 §10), from
 // core::ImuSequencer through hal::ImuReader and app to uros::DbwNode, once per new orientation
 // report (06 §4.3: values between the layers live here).
@@ -46,8 +46,18 @@ struct ByteSpan {
   size_t size = 0;
 };
 
-// Step 1: what the tick read (06 §5.2). The command sample comes with stage 5.
-// The defaults are the safe side: E-stop pressed, no RC bytes, no session.
+// The latest /mitt/dbw/command the DbwNode mailbox holds (04 §4.4, 06 §5.6), read by the tick
+// without emptying it (DbwNode::PeekCommand()). The subscription callback copies finite values only
+// and adds 1 to seq (never 0 again once it wrapped); CommandFreshness judges freshness by seq
+// alone, so neither the message stamp nor micros() decides (04 §4.4). seq 0 = none since boot.
+struct CommandSample {
+  uint32_t seq = 0;
+  float steering_angle = 0.0f;  // rad, + = left; unclamped (SteerControl clamps, 04 §6)
+  float speed = 0.0f;           // m/s, + = forward; unclamped (DriveControl caps, 04 §7)
+};
+
+// Step 1: what the tick read (06 §5.2).
+// The defaults are the safe side: E-stop pressed, no RC bytes, no session, no command.
 struct TickInputs {
   uint64_t now_us = 0;               // 64-bit time since boot (TickClock::Now), taken just
                                      // before the AS5600 read: the sample time of `angle`
@@ -59,6 +69,7 @@ struct TickInputs {
   ByteSpan ibus;                     // i-BUS bytes (Serial3) that arrived since the last tick
   bool link_up = false;              // micro-ROS session connected (uros::Session::connected()):
                                      // arm condition and stop condition S1 (04 §5.1, §5.2)
+  CommandSample command;             // uros::DbwNode::PeekCommand()
 };
 
 // One pulse line: pin 2 (steering) or pin 3 (drive).

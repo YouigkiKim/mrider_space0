@@ -15,8 +15,8 @@
 namespace mitt::core {
 
 // Supervisor state (04 §5.1). Internal: ESTOP-NEUTRAL decisions use it, the laptop sees DbwMode.
-// Stage 3 never enters kEstopCentering (CENTERING comes with the steering loop, stage 4) and
-// cannot reach kAutonomous (no CommandFreshness until stage 5), 06 §8.
+// kEstopCentering is entered only when a steering loop can center (Supervisor can_center, stage
+// 4); kAutonomous needs a fresh command (CommandFreshness, stage 5), 06 §8.
 enum class SupervisorState : uint8_t {
   kEstopCentering,
   kEstopNeutral,

@@ -3,9 +3,11 @@
 
 #include "uros/dbw_node.h"
 
+#include <mitt_msgs/msg/dbw_command.h>
 #include <mitt_msgs/msg/dbw_status.h>
 #include <rcl/rcl.h>
 #include <rcl/service.h>
+#include <rcl/subscription.h>
 #include <rclc/executor.h>
 #include <rclc/rclc.h>
 #include <rmw_microros/rmw_microros.h>
@@ -17,6 +19,7 @@
 
 #include "config/mitt_config.h"
 #include "core/calibration/zero_gate.h"
+#include "core/input/command_freshness.h"
 #include "core/link/stamp_clock.h"
 #include "core/tick_data.h"
 #include "core/types.h"
@@ -63,6 +66,10 @@ static_assert(RMW_UXRCE_MAX_SERVICES >= config::kServicesMax,
 static_assert(RMW_UXRCE_MAX_PUBLISHERS >= config::kPublishersMax,
               "lib/micro_ros_arduino has room for fewer publishers than the node needs: check "
               "RMW_UXRCE_MAX_PUBLISHERS in microros/colcon.meta (04 §9.2)");
+// And the subscriptions: /mitt/dbw/command.
+static_assert(RMW_UXRCE_MAX_SUBSCRIPTIONS >= config::kSubscriptionsMax,
+              "lib/micro_ros_arduino has room for fewer subscriptions than the node needs: check "
+              "RMW_UXRCE_MAX_SUBSCRIPTIONS in microros/colcon.meta (04 §9.2)");
 
 constexpr size_t TextLength(const char* text) {
   size_t n = 0;
@@ -127,6 +134,11 @@ void DbwNode::Begin(core::StampClock& stamps) {
   zero_res_.message.size = 0;
   zero_res_.message.capacity = kZeroTextBytes;
 
+  // The command mailbox (06 §5.6): "nothing received" and no rejects, once at boot, here only.
+  // A rebuilt session keeps it.
+  mailbox_ = core::CommandMailbox{};
+  cmd_msg_ = mitt_msgs__msg__DbwCommand{};  // a stamp and two floats: all zero is a valid message
+
   // /imu/data: all zero is not a valid message (frame_id.data is null), so frame_id and the
   // covariance diagonals are set here, once; PublishImu() fills the rest (04 §10 field table).
   imu_msg_ = sensor_msgs__msg__Imu{};
@@ -144,6 +156,7 @@ void DbwNode::Begin(core::StampClock& stamps) {
   }
 }
 
+// Creates entities only: the command mailbox is never touched here (06 §5.6, see the header).
 bool DbwNode::CreateStep(uint8_t step, rclc_support_t& support) {
   switch (step) {
     case 0:
@@ -172,23 +185,34 @@ bool DbwNode::CreateStep(uint8_t step, rclc_support_t& support) {
       return zero_ok_ &&
              rmw_uros_set_service_session_timeout(rcl_service_get_rmw_handle(&zero_srv_),
                                                   config::kServiceReplyTimeoutMs) == RMW_RET_OK;
+    case 4:
+      // Best-effort (see the header): three XRCE requests, <= 60 ms in all, like a publisher.
+      cmd_ok_ = rclc_subscription_init_best_effort(
+                    &cmd_sub_, &node_, ROSIDL_GET_MSG_TYPE_SUPPORT(mitt_msgs, msg, DbwCommand),
+                    config::kTopicCommand) == RCL_RET_OK;
+      return cmd_ok_;
     default:
       return false;
   }
 }
 
 bool DbwNode::AddToExecutor(rclc_executor_t& executor) {
-  return zero_ok_ &&
+  return zero_ok_ && cmd_ok_ &&
          rclc_executor_add_service_with_context(&executor, &zero_srv_, &zero_req_, &zero_res_,
-                                                &DbwNode::OnZero, this) == RCL_RET_OK;
+                                                &DbwNode::OnZero, this) == RCL_RET_OK &&
+         rclc_executor_add_subscription_with_context(
+             &executor, &cmd_sub_, &cmd_msg_, &DbwNode::OnCommand, this, ON_NEW_DATA) == RCL_RET_OK;
 }
 
 void DbwNode::Destroy() {
-  // Reverse of creation; the executor that held the service is already finished (Session).
+  // Reverse of creation; the executor that held the service and the subscription is already
+  // finished (Session). The mailbox stays as it is (06 §5.6).
+  if (cmd_ok_) Ignore(rcl_subscription_fini(&cmd_sub_, &node_));
   if (zero_ok_) Ignore(rcl_service_fini(&zero_srv_, &node_));
   if (imu_ok_) Ignore(rcl_publisher_fini(&imu_pub_, &node_));
   if (status_ok_) Ignore(rcl_publisher_fini(&status_pub_, &node_));
   if (node_ok_) Ignore(rcl_node_fini(&node_));
+  cmd_ok_ = false;
   zero_ok_ = false;
   imu_ok_ = false;
   status_ok_ = false;
@@ -230,6 +254,16 @@ void DbwNode::OnZero(const void* /*request*/, void* response, void* context) {
   DbwNode& self = *static_cast<DbwNode*>(context);
   const ZeroReply reply = self.handler_.OnZeroRequest();
   self.FillZeroResponse(reply, *static_cast<std_srvs__srv__Trigger_Response*>(response));
+}
+
+// The executor (Session's spin, CONNECTED only) calls this with a new command taken into cmd_msg_.
+// Between ticks, so the tick never sees half a copy (06 §1 rule 10). Decides nothing itself: the
+// mailbox stores a finite command or counts a rejected one (core::CommandMailbox, 04 §4.4). Its
+// result only says which; the count is kept there.
+void DbwNode::OnCommand(const void* msg, void* context) {
+  DbwNode& self = *static_cast<DbwNode*>(context);
+  const auto& cmd = *static_cast<const mitt_msgs__msg__DbwCommand*>(msg);
+  Ignore(self.mailbox_.Offer(cmd.steering_angle, cmd.speed));
 }
 
 void DbwNode::FillZeroResponse(const ZeroReply& reply, std_srvs__srv__Trigger_Response& response) {
