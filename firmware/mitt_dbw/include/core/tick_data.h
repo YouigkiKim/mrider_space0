@@ -7,6 +7,9 @@
 // fills it (06 §8). Stage 2 reads the AS5600 and the drive encoder and fills the status report;
 // stage 3 adds the E-stop sense pin, the i-BUS bytes and the session state (the stop and arm
 // path). The command sample comes with stage 5.
+// One more value crosses the layers, though not once per tick: the IMU sample (04 §10), from
+// core::ImuSequencer through hal::ImuReader and app to uros::DbwNode, once per new orientation
+// report (06 §4.3: values between the layers live here).
 
 #pragma once
 
@@ -96,6 +99,32 @@ struct StatusReport {
 struct TickOutputs {
   ActuatorOut actuator;  // OutputArbiter (04 §8)
   StatusReport status;   // StatusBuilder (04 §9.4)
+};
+
+// One /imu/data sample (04 §10 field table), built by core::ImuSequencer when a new orientation
+// report comes with a fresh gyro and accel; uros::DbwNode adds the session offset to stamp_us and
+// publishes it. Sensor axes as the BNO085 gives them: the mounting rotation is the URDF's and the
+// level offset config/calibration/imu.yaml's, both applied on the laptop (calibration.md §5).
+struct ImuSample {
+  uint64_t stamp_us = 0;  // boot time of the orientation sample: its packet's header read time
+                          // plus the SH-2 timebase correction (-kImuStampMaxCorrUs..0)
+  // Orientation, Game Rotation Vector (i, j, k, real) -> (x, y, z, w), Q14, normalised.
+  float qx = 0.0f;
+  float qy = 0.0f;
+  float qz = 0.0f;
+  float qw = 1.0f;
+  // Angular velocity, rad/s, calibrated gyroscope (0x02), Q9.
+  float gx = 0.0f;
+  float gy = 0.0f;
+  float gz = 0.0f;
+  // Linear acceleration, m/s^2 WITH gravity, accelerometer (0x01), Q8 (the EKF removes gravity:
+  // imu0_remove_gravitational_acceleration).
+  float ax = 0.0f;
+  float ay = 0.0f;
+  float az = 0.0f;
+  // SH-2 status bits (0 unreliable .. 3 high) of the three reports, packed for imu_accuracy
+  // (04 §9.3): bits 1:0 orientation, 3:2 gyro, 5:4 accel. Shown, never a reason to hold back.
+  uint8_t accuracy = 0;
 };
 
 // Boot steps 5-6 (04 §2): what DbwLogic::Begin() starts from.

@@ -5,6 +5,7 @@
 
 #include <Arduino.h>
 #include <Wire.h>  // only in this file (06 §1 rule 9)
+#include <stddef.h>
 #include <stdint.h>
 
 #include "config/mitt_config.h"
@@ -21,8 +22,23 @@ TwoWire& Port(I2cPort port) { return port == I2cPort::kWire1 ? Wire1 : Wire; }
 constexpr uint8_t kTxOk = 0;
 constexpr uint8_t kTxNack = 2;
 
+// The stock receive buffer (WireIMXRT.h BUFFER_LENGTH): asking for more never completes and runs
+// into the 50 ms timeout, so every SHTP chunk must fit it.
+static_assert(config::kImuChunkBytes <= BUFFER_LENGTH, "an IMU chunk must fit the Wire buffer");
+
+// The judgement every transaction ends with (see the header): no bytes left over, then stuck by
+// time first, then success, then NACK or another short failure.
+core::I2cStatus Judge(TwoWire& wire, uint32_t start_us, bool ok, bool nak, uint32_t& took_us) {
+  while (wire.available() > 0) wire.read();  // no bytes left over for the next transaction
+  took_us = micros() - start_us;
+  if (took_us > config::kI2cStuckUs) return core::I2cStatus::kBusStuck;
+  if (ok) return core::I2cStatus::kOk;
+  return nak ? core::I2cStatus::kNak : core::I2cStatus::kShort;  // no rest for either
+}
+
 }  // namespace
 
+// begin() and setClock() set pins and registers only: nothing waits (04 §2).
 void I2cBus::Begin() {
   TwoWire& wire = Port(port_);
   wire.begin();
@@ -47,13 +63,38 @@ core::I2cStatus I2cBus::ReadRegister(uint8_t address, uint8_t reg, uint8_t* buf,
       for (uint8_t i = 0; i < n; ++i) buf[i] = static_cast<uint8_t>(wire.read());
     }
   }
-  while (wire.available() > 0) wire.read();  // no bytes left over for the next transaction
+  const bool nak = tx == kTxNack || (tx == kTxOk && got == 0);
+  return Judge(wire, start_us, ok, nak, last_took_us_);
+}
 
-  last_took_us_ = micros() - start_us;
-  if (last_took_us_ > config::kI2cStuckUs) return core::I2cStatus::kBusStuck;
-  if (ok) return core::I2cStatus::kOk;
-  if (tx == kTxNack || (tx == kTxOk && got == 0)) return core::I2cStatus::kNak;
-  return core::I2cStatus::kShort;  // too few bytes, or another quick failure: no rest either
+core::I2cStatus I2cBus::Probe(uint8_t address) {
+  TwoWire& wire = Port(port_);
+  const uint32_t start_us = micros();
+  wire.beginTransmission(address);
+  const uint8_t tx = wire.endTransmission();  // address only, then STOP
+  return Judge(wire, start_us, tx == kTxOk, tx == kTxNack, last_took_us_);
+}
+
+core::I2cStatus I2cBus::Read(uint8_t address, uint8_t* buf, uint8_t n) {
+  TwoWire& wire = Port(port_);
+  const uint32_t start_us = micros();
+  const uint8_t got = wire.requestFrom(address, n);  // then STOP
+  // Both counts, see the header: on a busy bus requestFrom() returns 4 with nothing received.
+  const bool ok = got == n && wire.available() == n;
+  if (ok) {
+    for (uint8_t i = 0; i < n; ++i) buf[i] = static_cast<uint8_t>(wire.read());
+  }
+  // An address NACK ends the read with nothing received (NDF): got == 0.
+  return Judge(wire, start_us, ok, got == 0, last_took_us_);
+}
+
+core::I2cStatus I2cBus::Write(uint8_t address, const uint8_t* data, uint8_t n) {
+  TwoWire& wire = Port(port_);
+  const uint32_t start_us = micros();
+  wire.beginTransmission(address);
+  const size_t taken = wire.write(data, n);   // into the transmit buffer (BUFFER_LENGTH)
+  const uint8_t tx = wire.endTransmission();  // then STOP
+  return Judge(wire, start_us, taken == n && tx == kTxOk, tx == kTxNack, last_took_us_);
 }
 
 }  // namespace mitt::hal

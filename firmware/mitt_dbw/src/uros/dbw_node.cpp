@@ -10,6 +10,7 @@
 #include <rclc/rclc.h>
 #include <rmw_microros/rmw_microros.h>
 #include <rmw_microxrcedds_c/config.h>
+#include <sensor_msgs/msg/imu.h>
 #include <std_srvs/srv/trigger.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -58,6 +59,30 @@ static_assert(RMW_UXRCE_MAX_SERVICES >= config::kServicesMax,
               "lib/micro_ros_arduino has room for fewer services than the node needs: check "
               "RMW_UXRCE_MAX_SERVICES in microros/colcon.meta, then run "
               "./scripts/build_microros_lib.sh (04 §9.2)");
+// The same for the publishers: /mitt/dbw/status and /imu/data.
+static_assert(RMW_UXRCE_MAX_PUBLISHERS >= config::kPublishersMax,
+              "lib/micro_ros_arduino has room for fewer publishers than the node needs: check "
+              "RMW_UXRCE_MAX_PUBLISHERS in microros/colcon.meta (04 §9.2)");
+
+constexpr size_t TextLength(const char* text) {
+  size_t n = 0;
+  while (text[n] != '\0') ++n;
+  return n;
+}
+
+// frame_id is copied into DbwNode's buffer once; a longer name would be cut short (06 §1 rule 8).
+static_assert(TextLength(config::kImuFrameId) < DbwNode::kImuFrameBytes,
+              "kImuFrameId must fit DbwNode::kImuFrameBytes with its NUL");
+
+// A best-effort message must fit one XRCE frame (MTU config::kXrceMtuBytes); one that does not is
+// dropped without a word, because rcl_publish()'s result is ignored. sensor_msgs/Imu in CDR, at
+// most: stamp 8 + frame_id (4 + kImuFrameBytes) + padding to 8 (7) + quaternion 32 + two vectors
+// 48 + three 3x3 covariances 216 = 331 B ("imu_link": 320 B), plus the XRCE session, submessage
+// and WRITE_DATA headers (12 B).
+constexpr size_t kImuCdrMaxBytes = 8 + 4 + DbwNode::kImuFrameBytes + 7 + 32 + 2 * 24 + 3 * 72;
+constexpr size_t kXrceHeaderBytes = 12;
+static_assert(kImuCdrMaxBytes + kXrceHeaderBytes <= config::kXrceMtuBytes,
+              "/imu/data must fit one best-effort XRCE frame");
 
 constexpr int64_t kNsPerS = 1000000000;
 
@@ -101,6 +126,22 @@ void DbwNode::Begin(core::StampClock& stamps) {
   zero_res_.message.data = zero_text_;  // the reply text never leaves this buffer
   zero_res_.message.size = 0;
   zero_res_.message.capacity = kZeroTextBytes;
+
+  // /imu/data: all zero is not a valid message (frame_id.data is null), so frame_id and the
+  // covariance diagonals are set here, once; PublishImu() fills the rest (04 §10 field table).
+  imu_msg_ = sensor_msgs__msg__Imu{};
+  const size_t frame_len = Append(imu_frame_, kImuFrameBytes, 0, config::kImuFrameId);
+  imu_msg_.header.frame_id.data = imu_frame_;
+  imu_msg_.header.frame_id.size = frame_len;
+  imu_msg_.header.frame_id.capacity = kImuFrameBytes;
+  // Row-major 3x3, diagonal only: [0] x / roll, [4] y / pitch, [8] z / yaw.
+  imu_msg_.orientation_covariance[0] = config::kImuOrientationVarRollPitch;
+  imu_msg_.orientation_covariance[4] = config::kImuOrientationVarRollPitch;
+  imu_msg_.orientation_covariance[8] = config::kImuOrientationVarYaw;
+  for (size_t i = 0; i < 9; i += 4) {
+    imu_msg_.angular_velocity_covariance[i] = config::kImuGyroVar;
+    imu_msg_.linear_acceleration_covariance[i] = config::kImuAccelVar;
+  }
 }
 
 bool DbwNode::CreateStep(uint8_t step, rclc_support_t& support) {
@@ -114,6 +155,15 @@ bool DbwNode::CreateStep(uint8_t step, rclc_support_t& support) {
                        config::kTopicStatus) == RCL_RET_OK;
       return status_ok_;
     case 2:
+      // Best-effort like the status (04 §9.2): three XRCE requests, <= 60 ms in all. The EKF
+      // takes it: robot_localization (humble-devel, src/ros_filter.cpp loadParams()) subscribes
+      // imuN with rclcpp::SensorDataQoS, which is best-effort. Check in the car test with
+      // `ros2 topic info -v /imu/data`.
+      imu_ok_ = rclc_publisher_init_best_effort(&imu_pub_, &node_,
+                                                ROSIDL_GET_MSG_TYPE_SUPPORT(sensor_msgs, msg, Imu),
+                                                config::kTopicImu) == RCL_RET_OK;
+      return imu_ok_;
+    case 3:
       // Reliable, like Stage 0's: a lost reply would leave the caller guessing whether c0 was
       // saved. The reply wait is bounded right away (see the header).
       zero_ok_ = rclc_service_init_default(&zero_srv_, &node_,
@@ -136,9 +186,11 @@ bool DbwNode::AddToExecutor(rclc_executor_t& executor) {
 void DbwNode::Destroy() {
   // Reverse of creation; the executor that held the service is already finished (Session).
   if (zero_ok_) Ignore(rcl_service_fini(&zero_srv_, &node_));
+  if (imu_ok_) Ignore(rcl_publisher_fini(&imu_pub_, &node_));
   if (status_ok_) Ignore(rcl_publisher_fini(&status_pub_, &node_));
   if (node_ok_) Ignore(rcl_node_fini(&node_));
   zero_ok_ = false;
+  imu_ok_ = false;
   status_ok_ = false;
   node_ok_ = false;
   link_up_ = false;
@@ -154,6 +206,22 @@ void DbwNode::PublishStatus(const core::StatusReport& report) {
   status_msg_.mode = static_cast<uint8_t>(report.mode);
   status_msg_.faults = report.faults;
   Ignore(rcl_publish(&status_pub_, &status_msg_, nullptr));  // best-effort: never waits
+}
+
+void DbwNode::PublishImu(const core::ImuSample& sample) {
+  if (!link_up_ || !imu_ok_ || stamps_ == nullptr || !stamps_->synced()) return;
+  ToTime(stamps_->Stamp(core::StampTopic::kImu, sample.stamp_us), &imu_msg_.header.stamp);
+  imu_msg_.orientation.x = sample.qx;
+  imu_msg_.orientation.y = sample.qy;
+  imu_msg_.orientation.z = sample.qz;
+  imu_msg_.orientation.w = sample.qw;
+  imu_msg_.angular_velocity.x = sample.gx;
+  imu_msg_.angular_velocity.y = sample.gy;
+  imu_msg_.angular_velocity.z = sample.gz;
+  imu_msg_.linear_acceleration.x = sample.ax;
+  imu_msg_.linear_acceleration.y = sample.ay;
+  imu_msg_.linear_acceleration.z = sample.az;
+  Ignore(rcl_publish(&imu_pub_, &imu_msg_, nullptr));  // best-effort: never waits
 }
 
 // The executor (Session's spin) calls this with the request taken and then sends the response;

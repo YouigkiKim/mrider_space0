@@ -9,14 +9,16 @@
 // It implements uros::ZeroHandler (06 §4.1, §5.5): the zero service callback reaches the
 // decisions (core::DbwLogic) and the EEPROM (hal::C0Store) only through OnZeroRequest().
 //
-// STAGE 3 (06 §8 "stop and arm path"): every tick reads the steering angle sensor (the AS5600 or
-// the pot, config::kSteerSensor), the drive encoder, the E-stop sense (pin 20) and the i-BUS
-// bytes (Serial3), and core::DbwLogic runs the input blocks,
+// STAGE 3 + IMU (06 §8 "stop and arm path", then the IMU): every tick reads the steering angle
+// sensor (the AS5600 or the pot, config::kSteerSensor), the drive encoder, the E-stop sense
+// (pin 20) and the i-BUS bytes (Serial3), and core::DbwLogic runs the input blocks,
 // the Supervisor and the OutputArbiter. The relay gate (pin 21) goes HIGH only by an RC arm (SwC
 // KILL -> MANUAL); there is no controller yet, so the pulses are the neutral constant or a
 // computed 1500 us. /mitt/dbw/status goes out over micro-ROS in ROS domain 10 + N, and the zero
-// service /mitt/dbw/zero_steering saves c0. Commands, parameters and the IMU come in later
-// stages (06 §8 rules between stages).
+// service /mitt/dbw/zero_steering saves c0. Between ticks the BNO085 on Wire1 is read one I2C
+// step at a time, only in the time left before the next tick, and /imu/data goes out; the IMU
+// never informs the Supervisor (04 §10). Commands and parameters come in later stages (06 §8
+// rules between stages).
 
 #pragma once
 
@@ -31,6 +33,7 @@
 #include "hal/gpio.h"
 #include "hal/i2c_bus.h"
 #include "hal/ibus_port.h"
+#include "hal/imu_reader.h"
 #include "hal/pwm_out.h"
 #include "hal/steer_pot.h"
 #include "hal/watchdog.h"
@@ -49,6 +52,7 @@ class Firmware final : public uros::ZeroHandler {
 
  private:
   void Tick(uint64_t now_us);  // 04 §3 steps 1-7
+  void ImuStep();              // 04 §3.1, §10: one IMU step, if it fits before the next tick
 
   // The steering angle sensor that config::kSteerSensor names: only that one is started and read.
   void BeginAngleSensor();                       // boot step 3
@@ -70,6 +74,8 @@ class Firmware final : public uros::ZeroHandler {
   hal::I2cBus angle_bus_;  // Wire, pins 18 and 19: SteerSensor::kAs5600 only
   hal::As5600 as5600_;
   hal::SteerPot steer_pot_;  // pin 18 (A4) as analog: SteerSensor::kPot only
+  hal::I2cBus imu_bus_;      // Wire1, SDA1 17 / SCL1 16: the BNO085
+  hal::ImuReader imu_;       // after imu_bus_: it keeps a reference to it
   hal::DriveEncoder encoder_;
   hal::EstopPin estop_pin_;  // pin 20
   hal::IbusPort ibus_port_;  // Serial3, RX pin 15

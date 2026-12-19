@@ -21,9 +21,10 @@
 
 namespace mitt::core {
 
-// The topics whose stamps must not decrease. /imu/data joins with the IMU stage.
-enum class StampTopic : uint8_t { kStatus };
-inline constexpr size_t kStampTopics = 1;
+// The topics whose stamps must not decrease: /mitt/dbw/status and /imu/data (the IMU stamp is
+// the SH-2 corrected sample time, which can come out earlier than the previous one, 04 §9.1).
+enum class StampTopic : uint8_t { kStatus, kImu };
+inline constexpr size_t kStampTopics = 2;
 
 class StampClock {
  public:

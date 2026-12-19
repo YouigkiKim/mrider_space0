@@ -76,7 +76,15 @@ constexpr uint32_t kDiagPeriodUs = 100000;       // [POLICY] §3, §9.3: diagnos
                                                  //   every 100 ms (P0)
 constexpr uint32_t kImuStepMarginUs = 300;       // [POLICY] §3.1: an IMU step starts only if its
                                                  //   normal worst time + 0.3 ms fits before the
-                                                 //   next tick
+                                                 //   next tick (the margin also covers the
+                                                 //   /imu/data publish after the step)
+constexpr uint32_t kLoopBeforeImuUs = 1500;      // [POLICY] §3.1: the part of a tick pass before
+                                                 //   the IMU step -- the tick (~0.7 ms with the
+                                                 //   AS5600), the session step and the status
+                                                 //   publish ("hundreds of us") -- with margin.
+                                                 //   Only for compile-time checks that the IMU's
+                                                 //   smallest steps fit in the rest of the tick
+                                                 //   (core/imu/imu_sequencer.h); [MEASURE] in MS1
 
 static_assert(kDtMinUs <= kTickUs && kTickUs <= kDtMaxUs, "dt clamp must contain the tick");
 static_assert(kTickUs < kTickGapMaxDrivingUs, "the tick must fit the driving tick-gap bound");
@@ -316,6 +324,9 @@ constexpr float kZeroEndCheckDeg = 0.5f;  // [POLICY] end check: both ends withi
 // A micro-ROS build option (microros/colcon.meta RMW_UXRCE_MAX_SERVICES); src/uros/dbw_node.cpp
 // stops the build when lib/micro_ros_arduino has room for fewer.
 constexpr int kServicesMax = 6;  // [POLICY] parameter server 5 + zero 1 (§9.2)
+// The node's publishers, /mitt/dbw/status and /imu/data (RMW_UXRCE_MAX_PUBLISHERS, checked the
+// same way in src/uros/dbw_node.cpp).
+constexpr int kPublishersMax = 2;  // [POLICY] status 1 + IMU 1 (§9.2)
 // The c0 record in EEPROM keeps the Stage 0 format, so the c0 saved by Stage 0 firmware is read as
 // is (06 §8): { uint32 magic, uint16 c0, uint16 ~c0 } at this address (core/calibration/c0_record).
 constexpr int kC0RecordAddress = 0;               // [POLICY] Stage 0 src/calibration.cpp kAddr
@@ -325,15 +336,125 @@ constexpr uint32_t kC0RecordMagic = 0x4D445A30u;  // [POLICY] "MDZ0", Stage 0 kM
 // Added with the steering (stage 4) and drive (stage 5) controllers (06 §8).
 
 // ---- 04 §10 IMU (ImuReader) ------------------------------------------------------------------
-constexpr uint8_t kImuChunkBytes = 32;           // [POLICY] one read <= 32 B incl. the 4 B
-                                                 //   header (bench imu_check kChunk)
-constexpr uint32_t kImuReportIntervalUs = 9000;  // [POLICY] requested report interval, a bit
-                                                 //   under 10 ms
-constexpr uint32_t kImuMaxAgeMs = 20;            // [POLICY] publish only with gyro and accel
-                                                 //   younger than 20 ms
-constexpr uint32_t kImuNoReportFaultMs = 200;    // [POLICY] no new orientation report: FAULT
-constexpr uint32_t kImuRetryMs = 1000;           // [POLICY] FAULT -> INIT after 1 s
-// The Wire1 speed (T1), the orientation report (T2), the covariances [TUNE] and the I2C address
-// (part documentation): with the IMU stage (06 §8).
+// The BNO085 on Wire1 (SDA1 17, SCL1 16; docs/design/sensors.md §3), read between ticks one I2C
+// transaction per loop pass (§3.1) by hal::ImuReader; core::ImuSequencer decides. /imu/data is never
+// an input of the Supervisor: an IMU fault stops /imu/data, it never causes an ESTOP (04 §10).
+// Team decisions 2026-12-19 on 04 §11 T1, T2 and T4, standing until revisited:
+//   T1  Wire1 at 100 kHz; 400 kHz only after the pull-ups are measured (MS6). At 100 kHz the
+//       accelerometer runs at about half rate and its latest value is reused (04 §10 T1): a
+//       deviation from "all three >= 100 Hz", 04 §12 X20.
+//   T2  orientation from the Game Rotation Vector (0x08, no magnetometer): the laptop EKF uses
+//       relative yaw and yaw rate only (ekf_indoor.yaml imu0_relative). The figure-eight
+//       magnetometer calibration (calibration.md §5 step 1) then does not reach the
+//       orientation: X20.
+//   T4  the stock Teensy Wire1 through hal::I2cBus and its judgement (kOk, kNak, kShort,
+//       kBusStuck); any failure is FAULT, INIT again after kImuRetryMs. Consequence for X25: a bus
+//       held LOW blocks ONE transaction for ~15-66 ms (16 ms idle wait + force_clock(), PINLOW
+//       15 ms, 50 ms transfer timeout; WireIMXRT.cpp), when it first sticks and again at every
+//       retry (once per ~1 s) while it stays stuck. The MS17 stuck-bus test is then expected to
+//       miss the 20 ms driving tick gap (04 §10 T4, last item). Pulling SDA1 off is not that case:
+//       the address NAKs within ~0.1 ms.
+constexpr uint32_t kImuI2cHz = 100000;        // [POLICY] team 2026-12-19 T1: Wire1 100 kHz,
+                                              //   400 kHz after the MS6 pull-up check
+constexpr uint32_t kI2cBitsPerByte = 9;       // [SPEC] 8 data bits + ACK per I2C byte (04 §10
+                                              //   step time table)
+// LPI2C counts an SCL high phase only from the moment it sees SCL high, so every bit is longer
+// than the nominal period by the SCL rise time (i.MX RT1060 RM, LPI2C MCCR0 CLKHI and
+// SCL_LATENCY). The nominal period is at most 1e9 / kImuI2cHz ns at each speed setClock() knows
+// (WireIMXRT.cpp: CLKHI 55 + CLKLO 59 + latency 3 at 12 MHz = 9.92 us for 100 kHz; 2.5 us for
+// 400 kHz; 1.0 us for 1 MHz).
+constexpr uint32_t kImuSclRiseNs = 2000;      // [POLICY] SCL rise time added to every bit of a
+                                              //   step's worst time: 10 kOhm pull-up (bench
+                                              //   imu_check) x ~100 pF (04 §10) to 0.7 VDD is
+                                              //   ~1.2 us, bounded by 2 us; revisit with the
+                                              //   pull-ups of T1 (400 kHz). [MEASURE] in MS17:
+                                              //   the SCL1 period on a scope, or a 32 B read
+constexpr uint32_t kImuStepOverheadUs = 100;  // [POLICY] fixed part of a step's normal worst time
+                                              //   (START/STOP, driver, clock stretching);
+                                              //   [MEASURE] in MS17
+// setClock() takes any frequency, but below 400 kHz it runs 100 kHz and below 1 MHz 400 kHz
+// (WireIMXRT.cpp setClock()): any other value would make the bus slower than the step times
+// computed from kImuI2cHz, and IMU steps would run into the next tick.
+static_assert(kImuI2cHz == 100000 || kImuI2cHz == 400000 || kImuI2cHz == 1000000,
+              "Wire1 runs only at 100 kHz, 400 kHz or 1 MHz (WireIMXRT setClock())");
+// INIT, one transaction per loop pass, in the loop only (04 §2, §10; bench imu_check setup()).
+constexpr uint8_t kImuAddressPrimary = 0x4A;    // [SPEC] 04-firmware.md "Bring up the IMU": one
+constexpr uint8_t kImuAddressSecondary = 0x4B;  // [SPEC]   address answers, 0x4A or 0x4B (SA0)
+constexpr uint32_t kImuDrainMs = 1000;          // [POLICY] start-up packets (advertisement, reset
+                                                //   complete) read and dropped for 1 s (bench
+                                                //   imu_check Drain(1000))
+constexpr uint32_t kImuProductIdTimeoutMs = 1000;  // [POLICY] the product ID answer within 1 s
+                                                   //   (bench imu_check ProductId())
+constexpr uint32_t kImuCommandGapMs = 10;          // [POLICY] after each Set Feature write, 10 ms
+                                                   //   without I2C, counted from the write's end
+                                                   //   (its normal worst time): bench imu_check
+                                                   //   delay(10) after endTransmission()
+constexpr uint32_t kImuInitMaxMs = 3000;  // [POLICY] INIT not in RUN this long after it started:
+                                          //   FAULT (counted), so no INIT step can wait forever
+                                          //   (a packet that never finishes, a write that never
+                                          //   fits). A normal INIT takes ~2 s at most: drain 1 s,
+                                          //   product ID <= 1 s, three writes ~40 ms
+// The reports (04 §10 "Publish", T1, T2).
+constexpr uint8_t kImuOrientationReportId = 0x08;  // [POLICY] team 2026-12-19 T2: Game Rotation
+                                                   //   Vector (SH-2 report 0x08)
+constexpr uint32_t kImuReportIntervalUs = 9000;    // [POLICY] orientation and gyro: a bit under
+                                                   //   10 ms, so /imu/data reaches >= 100 Hz
+// Accel at about half rate: 04 §10 T1's option for 100 kHz ("accel 50 Hz, reuse the latest").
+// Not a team decision: the implementation's choice of 2 x 9 ms instead of 20 ms, so that the
+// accel comes due with every second orientation + gyro report (one packet, fewer I2C steps).
+// The team confirms it, or goes back to 20000, from MS17's stale_skips (X20).
+constexpr uint32_t kImuAccelIntervalUs = 2 * kImuReportIntervalUs;  // [POLICY] 18 ms, ~56 Hz
+// RUN: header first, then chunks (04 §10).
+constexpr uint8_t kImuChunkBytes = 32;         // [POLICY] one read <= 32 B incl. the 4 B
+                                               //   header (bench imu_check kChunk); less when
+                                               //   less time is left before the tick
+constexpr uint16_t kImuPacketMaxBytes = 1024;  // [POLICY] an SHTP length above this is a protocol
+                                               //   error -> FAULT (a line read as all 0xFF gives
+                                               //   32767); start-up packets are a few hundred B
+constexpr uint32_t kImuIdlePollUs = 1000;      // [POLICY] after an empty header (nothing to read),
+                                               //   the next header read starts 1 ms after the
+                                               //   empty one started: a poll period (no INT pin)
+// The publish rule: on each new orientation report, only with a fresh gyro and accel (04 §10).
+constexpr uint32_t kImuGyroMaxAgeMs = 20;   // [POLICY] gyro within 20 ms of the orientation
+                                            //   (04 §10)
+constexpr uint32_t kImuAccelMaxAgeMs = 30;  // [POLICY] accel within 30 ms: one 18 ms accel
+                                            //   interval + a late read (a tick or two) + margin.
+                                            //   Not a team decision: the implementation's own,
+                                            //   wider than 04 §10's 20 ms (T1: "the latest
+                                            //   accel within 20 ms"), which an accel in its own
+                                            //   packet, up to one 18-20 ms interval old plus
+                                            //   read jitter, can miss. Team to confirm from
+                                            //   MS17's stale_skips (X20)
+constexpr float kImuQuatNormTol = 0.1f;     // [POLICY] |quaternion norm - 1| above this: a
+                                            //   corrupt report, the sample is skipped
+// Stop and fault (04 §10).
+constexpr uint32_t kImuNoReportFaultMs = 200;  // [POLICY] no new orientation report: FAULT
+constexpr uint32_t kImuRetryMs = 1000;         // [POLICY] FAULT -> INIT after 1 s
+// Stamp: the packet's header read time plus the SH-2 timebase correction (04 §10 "header.stamp",
+// §9.1). Without the INT pin the reference is the header read, so the correction only moves the
+// stamp back by the sensor's own delay, never forward.
+constexpr uint32_t kImuStampMaxCorrUs = 20000;  // [POLICY] corrections outside -20..0 ms are
+                                                //   not applied (counted)
+// /imu/data covariances, diagonal only, never 0 and never -1 ("not provided"), 04 §10 [TUNE].
+// Start values; MS17's 60 s still record gives the variance per axis, then about x3 for vibration.
+constexpr double kImuOrientationVarRollPitch = 1.2e-3;  // [TUNE] rad^2, (2 deg)^2
+constexpr double kImuOrientationVarYaw = 2.5e-3;  // [TUNE] rad^2: GRV yaw drifts; the EKF uses
+                                                  //   it relative only
+constexpr double kImuGyroVar = 2.5e-5;            // [TUNE] (rad/s)^2
+constexpr double kImuAccelVar = 0.04;             // [TUNE] (m/s^2)^2, not used by the EKF
+
+static_assert(kImuReportIntervalUs < 10000, "04-firmware.md: /imu/data >= 100 Hz");
+static_assert(kImuInitMaxMs > kImuDrainMs + kImuProductIdTimeoutMs + 3 * kImuCommandGapMs,
+              "the INIT bound must never cut a normal INIT short");
+static_assert(kImuGyroMaxAgeMs * 1000 > kImuReportIntervalUs,
+              "the gyro freshness window must hold one report interval");
+static_assert(kImuAccelMaxAgeMs * 1000 > kImuAccelIntervalUs,
+              "the accel freshness window must hold one accel report interval");
+static_assert(kImuAccelMaxAgeMs < kImuNoReportFaultMs && kImuGyroMaxAgeMs < kImuNoReportFaultMs,
+              "a stale gyro or accel skips a sample; it must not take as long as a fault");
+static_assert(kImuChunkBytes > 4, "a chunk carries its own 4 B SHTP header plus data");
+static_assert(kImuOrientationVarRollPitch > 0 && kImuOrientationVarYaw > 0 && kImuGyroVar > 0 &&
+                  kImuAccelVar > 0,
+              "04 §10: a covariance of 0 claims a perfect value; -1 means not provided");
 
 }  // namespace mitt::config

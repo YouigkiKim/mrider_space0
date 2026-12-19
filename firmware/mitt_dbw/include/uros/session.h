@@ -12,9 +12,10 @@
 //   entity steps (DbwNode)     20 ms per XRCE request, the entity creation timeout set right
 //                              after step 0. rmw sends one request at a time: the node is one
 //                              (<= 20 ms), the status publisher three -- topic, publisher,
-//                              datawriter -- so its step can wait up to 60 ms, the zero service
-//                              one (the replier, <= 20 ms). ESTOP-NEUTRAL only, far under the
-//                              250 ms watchdog
+//                              datawriter -- so its step can wait up to 60 ms, the /imu/data
+//                              publisher three too (<= 60 ms), the zero service one (the
+//                              replier, <= 20 ms). ESTOP-NEUTRAL only, far under the 250 ms
+//                              watchdog
 //   executor (last step)       no XRCE request: memory for the handles and the wait set only
 //   first time sync            20 ms, up to 3 passes; periodic time sync 10 ms
 //   spin (CONNECTED only)      timeout 0: takes what has arrived and runs the callbacks. A
@@ -33,8 +34,8 @@
 // Owns the executor too: it spins it, and from stage 4 on it holds the handles of DbwNode and
 // of the parameter server, both created before it.
 //
-// STAGE 3 (06 §8): the entities are DbwNode's node, status publisher and zero service; the
-// executor has DbwNode's one handle (7 by stage 5, 06 §5.5).
+// STAGE 3 + IMU (06 §8): the entities are DbwNode's node, status publisher, /imu/data publisher
+// and zero service; the executor has DbwNode's one handle (7 by stage 5, 06 §5.5).
 
 #pragma once
 

@@ -12,6 +12,7 @@
 #include "core/tick_data.h"
 #include "core/types.h"
 #include "hal/i2c_bus.h"
+#include "hal/imu_reader.h"
 #include "uros/handlers.h"
 
 namespace mitt::app {
@@ -37,6 +38,8 @@ Firmware::Firmware()
     : logic_(Vehicle()),
       angle_bus_(hal::I2cPort::kWire, config::kAngleI2cHz),
       as5600_(angle_bus_),
+      imu_bus_(hal::I2cPort::kWire1, config::kImuI2cHz),
+      imu_(imu_bus_),
       node_(*this),
       session_(node_, config::kDomainIdBase + config::kVehicle) {}
 
@@ -51,7 +54,8 @@ void Firmware::Setup() {
   encoder_.Begin();        //     QDC on pins 0 and 1,
   estop_pin_.Begin();      //     E-stop sense on pin 20 (INPUT_PULLDOWN),
   ibus_port_.Begin();      //     i-BUS on Serial3 RX pin 15 with its larger receive buffer
-  // (4) Wire1 comes with the IMU stage (06 §8).
+  imu_bus_.Begin();        // (4) Wire1 only (SDA1 17, SCL1 16) at kImuI2cHz; never Wire (18/19).
+                           //     The BNO085 itself is probed by ImuReader's INIT, from Loop()
   // (5) c0 -> geometry (none = not calibrated) and (6) ESTOP-NEUTRAL with the gate LOW. Pin 20
   // already HIGH (released) at boot: HOLDOFF (04 §2, §4.3).
   logic_.Begin(core::BootInputs{c0_store_.Load(), estop_pin_.Read()});
@@ -69,8 +73,21 @@ void Firmware::Loop() {
   if (ticked) Tick(t0);
   session_.Step(tick_clock_.Now(micros()), logic_.EstopNeutral());  // <= 1 bounded call (§3.2)
   if (ticked) node_.PublishStatus(out_.status);                     // once per tick, ~208 Hz
-  // The IMU step joins here (06 §5.1).
-  tick_clock_.RecordLoop(tick_clock_.Now(micros()) - t0);  // loop_max_us
+  ImuStep();                                                        // between ticks only
+  tick_clock_.RecordLoop(tick_clock_.Now(micros()) - t0);           // loop_max_us
+}
+
+// The IMU (04 §3, §3.1, §10; 06 §5.1): ONE step per loop pass, not a while -- the next step is
+// judged on the next pass, after the tick check and the session step. A step is at most one
+// Wire1 transaction, started only if its normal worst time + config::kImuStepMarginUs fits
+// before the next tick (ImuReader, ImuStepFits; the margin also covers the publish below), so it
+// never delays a tick -- except on a stuck bus (config §10 T4, X25). The time rules (200 ms ->
+// FAULT, 1 s -> INIT, the INIT bound) run in every step, with or without time left. The watchdog
+// is untouched: it is fed at the end of a complete tick only.
+void Firmware::ImuStep() {
+  const uint64_t now_us = tick_clock_.Now(micros());  // read again: the session step took time
+  const hal::ImuStepResult r = imu_.Step(now_us, tick_clock_.RemainingUs(now_us));
+  if (r.sample_ready) node_.PublishImu(imu_.sample());  // CONNECTED and synced only
 }
 
 // 04 §3 steps 1-7 (06 §5.2).
