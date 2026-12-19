@@ -8,8 +8,7 @@
 //   arm, ESTOP -> ARMING: SwC KILL -> MANUAL this tick (an edge: never queued, so a request
 //     during the hold-off or any other refusal is gone), and all of: sticks centered, rc_ok,
 //     angle_ok (only with a used steering sensor, see Supervisor(bool)), E-stop sense RELEASED,
-//     Layer B off, vehicle stopped (A1), session condition (S1), no latched fault, no
-//     driver-zero suspicion (Z1).
+//     Layer B off, vehicle stopped (A1), session condition (S1), no latched fault.
 //     The edge counts only if a frame of an earlier tick showed SwC at KILL after the E-stop
 //     became RELEASED (RcOut::kill_frame): a switch raised during the hold-off is a lost
 //     request, and the driver goes back to KILL and up again (04 §5.1, 04-firmware.md §4.3
@@ -29,7 +28,8 @@
 //       connected, then lost -> a stop condition and no arm until it reconnects or the board
 //       reboots.
 //   A1: stopped = net drive motion <= 1 tick in 200 ms (WheelOut::stopped, 04 §7).
-//   Z1: EstopSense owns the latch (06 §4.4); here it only blocks the arm.
+//   Z1: taken out (team decision 2026-12-19): no driver-zero latch blocks the arm; the crew
+//       checks the power-up (EstopSense header).
 // Layer B "unknown" counts as on (no arm, a stop condition): the MUX state cannot be told, and
 // the gate rule treats unknown like on too (04 §8.2).
 //

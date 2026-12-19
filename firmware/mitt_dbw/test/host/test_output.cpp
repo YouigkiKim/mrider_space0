@@ -89,7 +89,7 @@ void test_default_tick_inputs_are_the_safe_side() {
   CHECK(!in.estop_high);  // pressed
   CHECK(in.ibus.size == 0);
   CHECK(!in.link_up);
-  CHECK(BootInputs{}.estop_high);  // a caller that does not read pin 20 gets Z1
+  CHECK(BootInputs{}.estop_high);  // the hold-off: the side that waits
 }
 
 // ---- the pulse of one line ----------------------------------------------------------------------

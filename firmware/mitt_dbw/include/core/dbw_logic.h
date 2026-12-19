@@ -5,8 +5,8 @@
 // (06 §4.1, §5.3). No pins, no micro-ROS: the PC tests call Update() directly.
 //
 // Order of one tick (06 §5.3):
-//   2. input judgement: AngleCheck, WheelSpeed, RcInput, then EstopSense (it reads this tick's
-//      RcOut, 04 §1), then ZeroGate (stability window and ends)
+//   2. input judgement: AngleCheck, WheelSpeed, RcInput, EstopSense, then ZeroGate (stability
+//      window and ends)
 //   3. Supervisor, with what it sees of the previous tick (FromLastTick: the gate)
 //   4. controllers
 //   5. OutputArbiter -- it takes the E-stop phase of this tick directly, not through the state
@@ -52,7 +52,7 @@ class DbwLogic {
         sup_(vehicle.steer_sensor_used) {}
 
   // Boot steps 5-6 (04 §2): the stored c0 -> geometry (no c0 = "not calibrated", angle_ok
-  // false), and the E-stop sense as read at boot (HIGH = hold-off with Z1). The Supervisor starts
+  // false), and the E-stop sense as read at boot (HIGH = hold-off). The Supervisor starts
   // in ESTOP-NEUTRAL with the gate LOW.
   void Begin(const BootInputs& boot);
 

@@ -8,7 +8,8 @@
 //   - SwC KILL: the neutral constant, then the gate LOW two PWM periods later (04 §8.2, G2)
 //   - RC loss with Layer B off and on; Layer B unknown
 //   - software stops keep the gate HIGH: Layer B, an angle fault, a session drop (S1)
-//   - boot with the E-stop released: Z1 blocks the arm until a long E-stop cycle
+//   - boot with the E-stop released: an arm without an E-stop cycle (no driver-zero latch Z1
+//     since the team decision of 2026-12-19: the crew checks the power-up)
 //   - an arm request is an edge: never queued; a rolling car is not armed (A1)
 //   ./test/host/run_host_tests.sh
 
@@ -59,7 +60,6 @@ bool GatePin(const LogicRig& r) { return r.out.actuator.gate_pin_high(); }
 bool GatePinLow(const LogicRig& r) { return !GatePin(r); }
 EstopPhase Phase(const LogicRig& r) { return r.logic.estop_sense().phase(); }
 bool Released(const LogicRig& r) { return Phase(r) == EstopPhase::kReleased; }
-bool Z1(const LogicRig& r) { return r.logic.estop_sense().z1(); }
 
 // What the driver gets on a pulse line at stage 3: the neutral constant, or a computed 1500 us
 // (effort 0; PwmOut turns both into the same duty count).
@@ -87,15 +87,14 @@ void EstopCycle(LogicRig& rig, uint32_t pressed_ms) {
 
 // ---- 06 §8 row 3: the bench check in its order --------------------------------------------------
 
-// "With the E-stop held for more than 2 s, zero (with rejections) -> release (Z1 clears too) ->
+// "With the E-stop held for more than 2 s, zero (with rejections) -> release ->
 // SwC KILL -> MANUAL raises the gate, the pulses stay 1500 -> pressing the E-stop gives LOW in
 // the same tick."
 void test_bench_order_zero_while_pressed_release_arm_then_estop_low_in_the_same_tick() {
   LogicRig rig;
-  rig.Boot(kC0, /*pin20_high=*/true);  // the bench powers up with the E-stop released: Z1
+  rig.Boot(kC0, /*pin20_high=*/true);  // the bench powers up with the E-stop released
   rig.Run(1100);
   CHECK(Released(rig));
-  CHECK(Z1(rig));
   CHECK(rig.logic.CheckZeroRequest().reason == ZeroReject::kNotPressed);
 
   // 1. Pressed and held. Rejected while not still for 0.5 s, and without a reading.
@@ -129,13 +128,11 @@ void test_bench_order_zero_while_pressed_release_arm_then_estop_low_in_the_same_
   rig.Run(250);
   CHECK(rig.out.status.faults == 0);
   CHECK(rig.out.status.steering_angle == 0.0f);  // the new zero
-  CHECK(Z1(rig));                                // still set while pressed
 
-  // 2. Released after more than 2 s pressed, with the RC fine: the long cycle clears Z1.
+  // 2. Released after more than 2 s pressed, with the RC fine.
   while (rig.now_us - pressed_at < 2100000u) rig.Tick();
   rig.estop_high = true;
   CHECK(rig.RunUntil(Released, 1500));
-  CHECK(!Z1(rig));
   CHECK(Neutral(rig));
   CHECK(!GatePin(rig));
   CHECK(rig.pulses_neutral());
@@ -327,17 +324,16 @@ void test_kill_with_layer_b_on_drops_the_gate_without_the_40_ms() {
 }
 
 // Layer B unknown (no frame yet, or SwA inside the MUX's hysteresis band since boot) counts as on:
-// no arm, and a release in that state sets Z1 (04 §4.2, §4.3 condition 3). Once known, Layer B
+// no arm (04 §4.2). Once known, Layer B
 // stays known, also through an RC loss, so a drop with Layer B unknown cannot be reached from a
 // raised gate; that rule of the arbiter is in test_output, and the Supervisor's "Layer B not off
 // -> no arm" in test_supervisor.
-void test_layer_b_unknown_keeps_the_gate_low_until_known_and_a_long_estop_cycle() {
+void test_layer_b_unknown_keeps_the_gate_low_until_known() {
   LogicRig rig;
   rig.tx_on = false;  // the transmitter off at boot: RC lost, Layer B unknown
   rig.Boot(kC0, /*pin20_high=*/false);
   EstopCycle(rig, 2100);
   CHECK(Released(rig));
-  CHECK(Z1(rig));
   CHECK((rig.out.status.faults & kFaultRcLoss) != 0);
   CHECK(!GatePin(rig));
   CHECK(rig.pulses_neutral());
@@ -351,10 +347,9 @@ void test_layer_b_unknown_keeps_the_gate_low_until_known_and_a_long_estop_cycle(
   CHECK(Neutral(rig));
   CHECK(!GatePin(rig));
 
-  rig.sticks.swa_us = kSwaOffUs;
+  rig.sticks.swa_us = kSwaOffUs;  // known and off: KILL -> MANUAL arms, no E-stop cycle
   rig.sticks.swc_us = kSwcKillUs;
-  EstopCycle(rig, 2100);
-  CHECK(!Z1(rig));
+  rig.Run(100);
   rig.sticks.swc_us = kSwcManualUs;
   CHECK(rig.RunUntil(ManualRc, 300));
   CHECK(GatePin(rig));
@@ -438,33 +433,77 @@ void test_session_drop_stops_keeps_the_gate_and_blocks_the_arm_until_it_reconnec
 // ---- arm conditions
 // ------------------------------------------------------------------------------
 
-// Boot with the E-stop released: Z1 (04 §4.3 condition 1). The arm is refused after the hold-off
-// and after a short E-stop cycle; only a long one (pressed more than 2 s, released with the RC
-// fine) clears it.
-void test_boot_with_the_estop_released_blocks_the_arm_until_a_long_estop_cycle() {
+// Boot with the E-stop released (no driver-zero latch, team decision 2026-12-19): after the 1 s
+// boot hold-off SwC KILL -> MANUAL arms with no E-stop cycle. The gate is LOW
+// until then, and a switch already at MANUAL at boot is no request (no KILL frame seen).
+void test_boot_with_the_estop_released_arms_without_an_estop_cycle() {
   LogicRig rig;
+  rig.Boot(kC0, /*pin20_high=*/true);
+  rig.Run(900);
+  CHECK(Phase(rig) == EstopPhase::kHoldoff);
+  CHECK(!GatePin(rig));
+  rig.Run(200);
+  CHECK(Released(rig));
+  CHECK(Neutral(rig));
+  CHECK(!GatePin(rig));
+  CHECK(rig.pulses_neutral());
+  CHECK(KillThenManual(rig));
+  CHECK(GatePin(rig));
+  CHECK(Pulses1500(rig));
+  rig.estop_high = false;  // the E-stop still takes the gate LOW in the tick
+  rig.Tick();
+  CHECK(!GatePin(rig));
+
+  LogicRig manual;  // SwC at MANUAL from boot: nothing arms by itself
+  manual.sticks.swc_us = kSwcManualUs;
+  manual.Boot(kC0, /*pin20_high=*/true);
+  manual.Run(2000);
+  CHECK(Released(manual));
+  CHECK(Neutral(manual));
+  CHECK(!GatePin(manual));
+  CHECK(KillThenManual(manual));
+}
+
+// The same boot with the transmitter switched on late: the arm follows once the RC is there.
+// With the transmitter off there is no arm at all.
+void test_boot_with_the_estop_released_and_the_transmitter_on_late_arms() {
+  LogicRig rig;
+  rig.tx_on = false;
+  rig.Boot(kC0, /*pin20_high=*/true);
+  rig.Run(1500);
+  CHECK(Released(rig));
+  CHECK((rig.out.status.faults & kFaultRcLoss) != 0);
+  rig.sticks.swc_us = kSwcManualUs;  // no frames: no request
+  rig.Run(300);
+  CHECK(Neutral(rig));
+  CHECK(!GatePin(rig));
+  rig.sticks.swc_us = kSwcKillUs;
+  rig.tx_on = true;
+  rig.Run(100);
+  CHECK(rig.out.status.faults == 0);
+  CHECK(KillThenManual(rig));
+  CHECK(GatePin(rig));
+}
+
+// No driver-zero latch (2026-12-19): a boot with Layer B on and a stick off centre is not judged
+// either; the crew checks the power-up. Layer B on refuses the arm, and once SwA is off and the
+// sticks are centred SwC KILL -> MANUAL arms with no E-stop cycle.
+void test_boot_released_with_layer_b_and_a_stick_off_centre_arms_once_they_are_back() {
+  LogicRig rig;
+  rig.sticks.swa_us = kSwaOnUs;
+  rig.sticks.steer_us = 1800;
   rig.Boot(kC0, /*pin20_high=*/true);
   rig.Run(1100);
   CHECK(Released(rig));
-  CHECK(Z1(rig));
-  rig.sticks.swc_us = kSwcManualUs;
+  rig.sticks.swc_us = kSwcManualUs;  // Layer B on: refused
   rig.Run(200);
   CHECK(Neutral(rig));
   CHECK(!GatePin(rig));
 
+  rig.sticks.swa_us = kSwaOffUs;
+  rig.sticks.steer_us = 1500;
   rig.sticks.swc_us = kSwcKillUs;
-  EstopCycle(rig, 1500);
-  CHECK(Released(rig));
-  CHECK(Z1(rig));
-  rig.sticks.swc_us = kSwcManualUs;
-  rig.Run(200);
-  CHECK(Neutral(rig));
-  CHECK(!GatePin(rig));
-
-  rig.sticks.swc_us = kSwcKillUs;
-  EstopCycle(rig, 2100);
-  CHECK(Released(rig));
-  CHECK(!Z1(rig));
+  rig.Run(100);
   rig.sticks.swc_us = kSwcManualUs;
   CHECK(rig.RunUntil(ManualRc, 300));
   CHECK(GatePin(rig));
@@ -482,7 +521,6 @@ void test_arm_request_during_the_holdoff_is_not_kept() {
   rig.sticks.swc_us = kSwcManualUs;
   rig.Run(1000);
   CHECK(Released(rig));
-  CHECK(!Z1(rig));
   CHECK(Neutral(rig));
   CHECK(!GatePin(rig));
   CHECK(KillThenManual(rig));
@@ -494,7 +532,7 @@ void test_arm_request_during_the_holdoff_is_not_kept() {
 bool ArmsFromAFlipSeenInTheHoldoff(int how) {
   LogicRig rig;
   rig.Boot(kC0, /*pin20_high=*/false);
-  rig.Run(2500);  // pressed > 2 s, SwC KILL: a long cycle
+  rig.Run(2500);  // pressed, SwC KILL
   rig.estop_high = true;
   CHECK(rig.RunUntil([](const LogicRig& r) { return Phase(r) == EstopPhase::kHoldoff; }, 100));
   const uint64_t holdoff_at = rig.now_us;
@@ -516,7 +554,6 @@ bool ArmsFromAFlipSeenInTheHoldoff(int how) {
     rig.tx_on = true;
   }
   CHECK(Released(rig));
-  CHECK(!Z1(rig));
   rig.Run(200);
   const bool armed = !Neutral(rig) || GatePin(rig);
   CHECK(KillThenManual(rig));  // KILL -> MANUAL again arms
@@ -564,11 +601,13 @@ int main() {
   RUN_TEST(test_gate_goes_low_40_ms_after_the_neutral_was_written_even_after_a_stuck_read);
   RUN_TEST(test_layer_b_keeps_the_gate_and_an_rc_loss_then_drops_it_in_the_same_tick);
   RUN_TEST(test_kill_with_layer_b_on_drops_the_gate_without_the_40_ms);
-  RUN_TEST(test_layer_b_unknown_keeps_the_gate_low_until_known_and_a_long_estop_cycle);
+  RUN_TEST(test_layer_b_unknown_keeps_the_gate_low_until_known);
   RUN_TEST(test_angle_fault_stops_but_keeps_the_gate_high);
   RUN_TEST(test_arm_without_a_laptop_is_allowed);
   RUN_TEST(test_session_drop_stops_keeps_the_gate_and_blocks_the_arm_until_it_reconnects);
-  RUN_TEST(test_boot_with_the_estop_released_blocks_the_arm_until_a_long_estop_cycle);
+  RUN_TEST(test_boot_with_the_estop_released_arms_without_an_estop_cycle);
+  RUN_TEST(test_boot_with_the_estop_released_and_the_transmitter_on_late_arms);
+  RUN_TEST(test_boot_released_with_layer_b_and_a_stick_off_centre_arms_once_they_are_back);
   RUN_TEST(test_arm_request_during_the_holdoff_is_not_kept);
   RUN_TEST(test_arm_flip_seen_in_the_holdoff_is_dropped_on_a_noisy_line);
   RUN_TEST(test_arm_flip_seen_in_the_holdoff_is_dropped_across_a_frame_gap);

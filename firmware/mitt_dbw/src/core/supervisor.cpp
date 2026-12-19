@@ -46,7 +46,7 @@ SupOut Supervisor::Update(const AngleOut& angle, const WheelOut& wheel, const Rc
       // 04 §5.1 arm: an edge of this tick and every condition now; nothing is queued.
       const bool arm = rc.arm_edge && kill_seen_released_ && rc.sticks_centered && rc.ok &&
                        angle_ok && released && layer_b_off && wheel.stopped && !session_lost &&
-                       !kLatchedFault && !estop.z1;
+                       !kLatchedFault;
       if (arm) {
         state_ = SupervisorState::kArming;
         arming_since_us_ = now_us;

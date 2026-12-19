@@ -97,9 +97,9 @@ struct TickOutputs {
 // Boot steps 5-6 (04 §2): what DbwLogic::Begin() starts from.
 struct BootInputs {
   std::optional<uint16_t> c0;  // stored zero; nullopt = no valid record = "not calibrated"
-  // Pin 20 at boot (04 §2 step 6, §4.3). HIGH: the MDDS30 may have powered up before the
-  // firmware wrote any pulse, so EstopSense starts in HOLDOFF with the driver-zero suspicion
-  // (Z1) set. The default is that safe side, for a caller that does not read the pin.
+  // Pin 20 at boot (04 §2 step 6, §4.3). HIGH: EstopSense starts in HOLDOFF (1 s of neutral
+  // pulses before an arm can count), LOW: in PRESSED. The default is HIGH, for a caller that
+  // does not read the pin: the hold-off is the side that waits.
   bool estop_high = true;
 };
 

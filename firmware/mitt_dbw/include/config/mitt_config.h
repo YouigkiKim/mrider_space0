@@ -141,9 +141,8 @@ constexpr uint32_t kEstopHighDebounceMs = 20;  // [POLICY] HIGH must last 20 ms;
                                                //   once (never debounced)
 constexpr uint32_t kEstopHoldoffMs = 1000;     // [MEASURE] hold-off after release; starts at 1 s,
                                                //   shortened only after MS3 times the MDDS30
-constexpr uint32_t kEstopLongPressMs = 2000;   // [POLICY] T_press: PRESSED longer than this is a
-                                               //   long E-stop cycle (clears Z1); > MDDS30
-                                               //   power-down time (MS4)
+// No driver-zero latch (Z1) and so no long E-stop cycle: team decision 2026-12-19 (04 §11 Z1
+// "taken out"). The crew checks the power-up instead (core::EstopSense header).
 
 // ---- 04 §4.4 CommandFreshness ----------------------------------------------------------------
 constexpr uint32_t kCommandStaleMs = 500;  // [SPEC] dbw.md §10.3, safety.md §2 row 1

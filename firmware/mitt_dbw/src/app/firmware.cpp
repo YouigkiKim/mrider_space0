@@ -53,7 +53,7 @@ void Firmware::Setup() {
   ibus_port_.Begin();      //     i-BUS on Serial3 RX pin 15 with its larger receive buffer
   // (4) Wire1 comes with the IMU stage (06 §8).
   // (5) c0 -> geometry (none = not calibrated) and (6) ESTOP-NEUTRAL with the gate LOW. Pin 20
-  // already HIGH (released) at boot: HOLDOFF with the driver-zero suspicion Z1 set (04 §2, §4.3).
+  // already HIGH (released) at boot: HOLDOFF (04 §2, §4.3).
   logic_.Begin(core::BootInputs{c0_store_.Load(), estop_pin_.Read()});
   led_.Begin();      // pin 13 output, before the first tick toggles it
   session_.Begin();  // transport functions and message memory; connecting is done by Loop()
