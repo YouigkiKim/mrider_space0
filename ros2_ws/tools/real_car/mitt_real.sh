@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# MRider laptop stack for a real vehicle: SLAM + Nav2 + the F710, one role per terminal.
+#
+#   ros2_ws/tools/real_car/mitt_real.sh up          # all roles in one terminator window
+#   ros2_ws/tools/real_car/mitt_real.sh <role>      # one role in this terminal
+#   MITT_DRY_RUN=1 ros2_ws/tools/real_car/mitt_real.sh <role>   # print, do not run
+#
+# Roles, in the order they must come up (each later role waits for the one it needs):
+#   agent   micro-ROS agent on the Teensy (UDP-only DDS profile, agent_udp_only.xml)
+#   stack   real_stack.launch.py ekf:=false: hardware plugin, controllers, lidar, joy, twist_mux
+#           waits for /mitt/dbw/status: mitt_hardware gives up after 10 s without it
+#   ekf     robot_localization, yaw from the IMU only (ekf_imu_yaw.yaml)   waits for /joint_states
+#   slam    slam_toolbox, new map, near points cut (slam_near_range.yaml)  waits for /odometry/filtered
+#   nav2    nav2.launch.py on the live SLAM map                            waits for /map
+#   limits  Nav2 and teleop speed limits (ros2 param set)                  waits for controller_server
+#   rviz    rviz2 with mitt_bringup/rviz/mitt_real_monitor.rviz
+#   bag     ros2 bag record after Enter (Ctrl-C ends it)
+#   status  /mitt/dbw/status mode and faults (status_watch.py)
+#   clean   fastdds shm clean: shared-memory files left by killed ROS processes (up runs it)
+#
+# Why this order (vehicle 2, 2026-12-20):
+#   - the firmware only creates its micro-ROS session in ESTOP-NEUTRAL (SwC KILL), and gives each
+#     entity 20 ms. With the default SHM transport the agent took 36-113 ms per participant and the
+#     firmware retried 80+ times; with the UDP-only profile it connected on the 2nd try.
+#   - Nav2 starting was enough to drop a connected session once (agent too slow for 3 pings), so the
+#     agent and the firmware link come first, Nav2 last, and nothing is restarted in between.
+#
+# Settings (environment, with defaults):
+#   MITT_VEHICLE=2               vehicle number; ROS_DOMAIN_ID = 10 + N (ros2_ws/setup_env.sh)
+#   MITT_OVERLAY=                another install/ (or its local_setup.bash) sourced after ros2_ws
+#   UROS_WS=$HOME/uros_ws        where micro_ros_agent was built (docs/build/04-firmware.md 4.2)
+#   TEENSY_DEV, LIDAR_DEV        found under /dev/serial/by-id, else /dev/ttyACM0, /dev/ttyUSB0
+#   MITT_LOCALHOST_ONLY=0        ROS_LOCALHOST_ONLY for every role (all 2026-12-20 runs used 0)
+#   CALIB_DIR=<repo>/config/calibration
+#   PAD_AXIS_LINEAR=1 PAD_AXIS_ANGULAR=2 PAD_ENABLE=4 PAD_TURBO=5   F710 in D mode (WSL: no xpad)
+#   TELEOP_V=0.25 TELEOP_W=0.2   stick scales, m/s and rad/s
+#   NAV_V=0.25                   Nav2 speed cap: the drive effort ceiling 0.25 tops out ~0.3 m/s
+#   MITT_EKF_IMU_YAW=1           0 = ekf_indoor.yaml alone (wheel yaw rate back in)
+#   BAG_DIR=$HOME/mitt_bags      where role bag writes
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "${HERE}/../../.." && pwd)"
+SELF="${HERE}/$(basename "${BASH_SOURCE[0]}")"
+
+export MITT_VEHICLE="${MITT_VEHICLE:-2}"
+UROS_WS="${UROS_WS:-${HOME}/uros_ws}"
+CALIB_DIR="${CALIB_DIR:-${REPO}/config/calibration}"
+PAD_AXIS_LINEAR="${PAD_AXIS_LINEAR:-1}"
+PAD_AXIS_ANGULAR="${PAD_AXIS_ANGULAR:-2}"
+PAD_ENABLE="${PAD_ENABLE:-4}"
+PAD_TURBO="${PAD_TURBO:-5}"
+TELEOP_V="${TELEOP_V:-0.25}"
+TELEOP_W="${TELEOP_W:-0.2}"
+NAV_V="${NAV_V:-0.25}"
+MITT_EKF_IMU_YAW="${MITT_EKF_IMU_YAW:-1}"
+BAG_DIR="${BAG_DIR:-${HOME}/mitt_bags}"
+
+title() { printf '\033]0;%s\007' "$1"; }
+say() { echo "[mitt_real $(date +%H:%M:%S)] $*"; }
+
+find_dev() {  # $1 = by-id pattern, $2 = fallback
+  local d
+  d="$(ls /dev/serial/by-id/ 2>/dev/null | grep -i -m1 -- "$1" || true)"
+  if [ -n "${d}" ]; then echo "/dev/serial/by-id/${d}"; else echo "$2"; fi
+}
+TEENSY_DEV="${TEENSY_DEV:-$(find_dev Teensyduino /dev/ttyACM0)}"
+LIDAR_DEV="${LIDAR_DEV:-$(find_dev CP2102 /dev/ttyUSB0)}"
+
+ros_env() {
+  # The ROS setup scripts are not written for set -eu.
+  set +eu
+  # shellcheck disable=SC1091
+  source "${REPO}/ros2_ws/setup_env.sh" >/dev/null
+  if [ -n "${MITT_OVERLAY:-}" ]; then
+    local ov="${MITT_OVERLAY}"
+    [ -d "${ov}" ] && ov="${ov}/local_setup.bash"
+    # shellcheck disable=SC1090
+    source "${ov}"
+  fi
+  set -eu
+  export ROS_LOCALHOST_ONLY="${MITT_LOCALHOST_ONLY:-0}"
+}
+
+run() {  # exec the command, or print it with MITT_DRY_RUN=1
+  if [ "${MITT_DRY_RUN:-0}" = 1 ]; then printf '%q ' "$@"; echo; exit 0; fi
+  exec "$@"
+}
+
+wait_topic() {  # $1 = topic, $2 = what to tell the user while waiting
+  [ "${MITT_DRY_RUN:-0}" = 1 ] && return 0
+  local n=0
+  until timeout 3 ros2 topic echo --once --qos-reliability best_effort "$1" >/dev/null 2>&1; do
+    n=$((n + 1))
+    if [ $((n % 5)) = 1 ]; then say "waiting for $1 ($2)"; fi
+  done
+  say "$1 is up"
+}
+
+pkg_file() { echo "$(ros2 pkg prefix "$1")/share/$1/$2"; }
+
+role="${1:-}"
+case "${role}" in
+  up)
+    command -v terminator >/dev/null || { echo "terminator is not installed (sudo apt install terminator)" >&2; exit 1; }
+    conf="${XDG_RUNTIME_DIR:-/tmp}"; conf="${conf%/}/mitt_real_terminator.conf"
+    sed "s|@MITT_REAL_SH@|${SELF}|g" "${HERE}/mitt_real.terminator" > "${conf}"
+    "${SELF}" clean || true
+    say "terminator layout ${conf}"
+    run terminator -g "${conf}" -l mitt_real
+    ;;
+  clean)
+    ros_env
+    if [ "${MITT_DRY_RUN:-0}" = 1 ]; then echo "fastdds shm clean"; exit 0; fi
+    if command -v fastdds >/dev/null; then fastdds shm clean; else say "fastdds tool not found, skipped"; fi
+    ;;
+  agent)
+    title "1 agent"; ros_env
+    set +eu
+    # shellcheck disable=SC1091
+    source "${UROS_WS}/install/local_setup.bash"
+    set -eu
+    export FASTRTPS_DEFAULT_PROFILES_FILE="${HERE}/agent_udp_only.xml"
+    say "Teensy ${TEENSY_DEV}. Put SwC on KILL: the firmware connects only in ESTOP-NEUTRAL."
+    run ros2 run micro_ros_agent micro_ros_agent serial --dev "${TEENSY_DEV}" -b 115200
+    ;;
+  stack)
+    title "2 stack"; ros_env
+    wait_topic /mitt/dbw/status "agent running? Teensy connected? SwC on KILL?"
+    run ros2 launch mitt_bringup real_stack.launch.py vehicle:="${MITT_VEHICLE}" agent:=false \
+      ekf:=false teleop:=true axis_linear:="${PAD_AXIS_LINEAR}" axis_angular:="${PAD_AXIS_ANGULAR}" \
+      enable_button:="${PAD_ENABLE}" enable_turbo_button:="${PAD_TURBO}" \
+      scale_linear:="${TELEOP_V}" scale_linear_turbo:="${TELEOP_V}" scale_angular:="${TELEOP_W}" \
+      lidar:=true lidar_port:="${LIDAR_DEV}" camera:=false calibration_dir:="${CALIB_DIR}"
+    ;;
+  ekf)
+    title "3 ekf"; ros_env
+    wait_topic /joint_states "role stack"
+    files=(--params-file "$(pkg_file mitt_localization config/ekf_indoor.yaml)")
+    if [ "${MITT_EKF_IMU_YAW}" = 1 ]; then files+=(--params-file "${HERE}/ekf_imu_yaw.yaml"); fi
+    run ros2 run robot_localization ekf_node --ros-args -r __node:=ekf_filter_node "${files[@]}" \
+      -p use_sim_time:=false
+    ;;
+  slam)
+    title "4 slam"; ros_env
+    wait_topic /odometry/filtered "role ekf"
+    run ros2 run slam_toolbox async_slam_toolbox_node --ros-args -r __node:=slam_toolbox \
+      --params-file "$(pkg_file mitt_navigation config/slam_toolbox.yaml)" \
+      --params-file "${HERE}/slam_near_range.yaml"
+    ;;
+  nav2)
+    title "5 nav2"; ros_env
+    wait_topic /map "role slam"
+    run ros2 launch mitt_navigation nav2.launch.py vehicle:="${MITT_VEHICLE}" use_sim_time:=false
+    ;;
+  limits)
+    title "6 limits"; ros_env
+    if [ "${MITT_DRY_RUN:-0}" = 1 ]; then echo "ros2 param set ... desired_linear_vel ${NAV_V}"; exit 0; fi
+    until ros2 param get /controller_server FollowPath.desired_linear_vel >/dev/null 2>&1 &&
+          ros2 param get /velocity_smoother max_velocity >/dev/null 2>&1; do
+      say "waiting for Nav2 (role nav2)"; sleep 3
+    done
+    ros2 param set /controller_server FollowPath.desired_linear_vel "${NAV_V}"
+    ros2 param set /controller_server FollowPath.regulated_linear_scaling_min_speed 0.15
+    ros2 param set /velocity_smoother max_velocity "[${NAV_V}, 0.0, 1.0]"
+    ros2 param set /velocity_smoother min_velocity "[-${NAV_V}, 0.0, -1.0]"
+    ros2 param set /teleop_twist_joy_node scale_angular_turbo.yaw "${TELEOP_W}"
+    say "Nav2 capped at ${NAV_V} m/s, stick turbo yaw ${TELEOP_W}. Ready: SwC KILL -> MANUAL -> AUTO."
+    ;;
+  rviz)
+    title "7 rviz"; ros_env
+    run rviz2 -d "${REPO}/ros2_ws/src/mitt_bringup/rviz/mitt_real_monitor.rviz" \
+      --ros-args -p use_sim_time:=false
+    ;;
+  bag)
+    title "8 bag"; ros_env
+    mkdir -p "${BAG_DIR}"
+    name="${BAG_DIR}/mitt_v${MITT_VEHICLE}_$(date +%Y%m%d_%H%M%S)"
+    if [ "${MITT_DRY_RUN:-0}" != 1 ]; then read -r -p "Enter = start recording to ${name} (Ctrl-C ends it) "; fi
+    run ros2 bag record -o "${name}" /scan /tf /tf_static /imu/data /odometry/filtered \
+      /ackermann_steering_controller/odometry /ackermann_steering_controller/reference_unstamped \
+      /mitt/dbw/status /mitt/dbw/command /joy /cmd_vel_joy /cmd_vel /joint_states /plan /goal_pose
+    ;;
+  status)
+    title "9 status"; ros_env
+    run python3 -u "${HERE}/status_watch.py"
+    ;;
+  *)
+    sed -n '2,40p' "${SELF}" | sed 's/^# \{0,1\}//'
+    [ -z "${role}" ] || { echo "unknown role: ${role}" >&2; exit 2; }
+    ;;
+esac
