@@ -32,10 +32,12 @@ SupOut Supervisor::Update(const AngleOut& angle, const WheelOut& wheel, const Rc
   const bool layer_b_off = rc.layer_b == LayerB::kOff;  // unknown counts as on
   // A KILL frame seen before RELEASED does not count (see kill_seen_released_).
   if (!released) kill_seen_released_ = false;
+  // Without a used steering sensor angle_ok neither arms nor stops (Supervisor(bool)).
+  const bool angle_ok = angle.ok || !angle_required_;
 
   // 04 §5.2 (stage 3 rows).
   const bool stop =
-      !released || rc.swc == SwcPos::kKill || !rc.ok || !layer_b_off || !angle.ok || session_lost;
+      !released || rc.swc == SwcPos::kKill || !rc.ok || !layer_b_off || !angle_ok || session_lost;
 
   SupOut out;
   switch (state_) {
@@ -43,8 +45,8 @@ SupOut Supervisor::Update(const AngleOut& angle, const WheelOut& wheel, const Rc
     case SupervisorState::kEstopNeutral: {
       // 04 §5.1 arm: an edge of this tick and every condition now; nothing is queued.
       const bool arm = rc.arm_edge && kill_seen_released_ && rc.sticks_centered && rc.ok &&
-                       angle.ok && released && layer_b_off && wheel.stopped && !session_lost &&
-                       !kLatchedFault && !estop.z1;
+                       angle_ok && released && layer_b_off && wheel.stopped && !session_lost &&
+                       !kLatchedFault;
       if (arm) {
         state_ = SupervisorState::kArming;
         arming_since_us_ = now_us;

@@ -22,11 +22,6 @@
 //         is no edge).
 //   - Layer B (CH5) with the signal MUX's own thresholds, Pololu 2806: > 1764 us on, < 1636 us
 //     off, in between the previous state stays.
-//   - Z1 condition (2) of EstopSense (04 §4.3: Layer B on and CH1 or CH2 outside the deadband
-//     "during" the release) is judged on every frame, with Layer B as judged up to that frame:
-//     RcOut::zero_risk_frame. The tick's own fields show only its last frame, and a late tick
-//     (a blocked loop pass, 04 §3.2) may carry an off-centre stick in an earlier frame; 04 does
-//     not say which frames count, so all of them do (the side that keeps the car stopped).
 // Per tick:
 //   - No new valid frame for 100 ms, or none since boot: lost -> rc_ok false, FAULT_RC_LOSS, and
 //     the SwC position is forgotten (unknown). After the RC comes back, KILL must be confirmed
@@ -69,8 +64,6 @@ struct RcOut {
                                       // KILL seen after RELEASED)
   bool auto_edge = false;             // MANUAL -> AUTO confirmed this tick
   bool sticks_centered = false;       // CH1 and CH2 inside the deadband; false while !ok
-  bool zero_risk_frame = false;       // a valid frame of this tick showed Layer B on with CH1 or
-                                      // CH2 outside the deadband (EstopSense Z1 condition 2)
   bool stick_override = false;        // CH1 or CH2 at 30 % or more; false while !ok
   float steer = 0.0f;                 // CH1, -1..+1, 0 inside the deadband or while !ok
   float throttle = 0.0f;              // CH2, -1..+1, + = up = forward; 0 likewise
@@ -111,7 +104,6 @@ class RcInput {
 
   uint16_t steer_us_ = 0;  // CH1 and CH2 of the last valid frame
   uint16_t throttle_us_ = 0;
-  bool zero_risk_frame_ = false;  // this tick: see RcOut::zero_risk_frame
 
   SwcPos swc_ = SwcPos::kUnknown;        // confirmed
   SwcPos candidate_ = SwcPos::kUnknown;  // position of the current run of frames

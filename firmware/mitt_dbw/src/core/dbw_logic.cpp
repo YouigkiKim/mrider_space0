@@ -35,11 +35,11 @@ ZeroDecision DbwLogic::CheckZeroRequest() const {
 }
 
 TickOutputs DbwLogic::Update(const TickInputs& in) {
-  // (2) input judgement, RcInput before EstopSense (04 §1)
+  // (2) input judgement (04 §1)
   const AngleOut angle = angle_.Update(in.angle, in.now_us, in.dt_us);
   const WheelOut wheel = wheel_.Update(in.wheel_ticks, in.now_us);
   const RcOut rc = rc_.Update(in.ibus, in.now_us);
-  const EstopOut estop = estop_.Update(in.estop_high, rc, in.now_us);
+  const EstopOut estop = estop_.Update(in.estop_high, in.now_us);
   // 06 §5.3 lists this call without AngleCheck's value fault; the end check needs it (zero_gate.h).
   zero_gate_.Update(in.angle, estop.phase, angle.value_fault, in.now_us);
 

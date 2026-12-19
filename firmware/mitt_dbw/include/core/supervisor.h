@@ -7,8 +7,8 @@
 //
 //   arm, ESTOP -> ARMING: SwC KILL -> MANUAL this tick (an edge: never queued, so a request
 //     during the hold-off or any other refusal is gone), and all of: sticks centered, rc_ok,
-//     angle_ok, E-stop sense RELEASED, Layer B off, vehicle stopped (A1), session condition
-//     (S1), no latched fault, no driver-zero suspicion (Z1).
+//     angle_ok (only with a used steering sensor, see Supervisor(bool)), E-stop sense RELEASED,
+//     Layer B off, vehicle stopped (A1), session condition (S1), no latched fault.
 //     The edge counts only if a frame of an earlier tick showed SwC at KILL after the E-stop
 //     became RELEASED (RcOut::kill_frame): a switch raised during the hold-off is a lost
 //     request, and the driver goes back to KILL and up again (04 §5.1, 04-firmware.md §4.3
@@ -21,14 +21,15 @@
 //   MANUAL_RC -> AUTONOMOUS: SwC MANUAL -> AUTO this tick and cmd_fresh.
 //   AUTONOMOUS -> MANUAL_RC: SwC MANUAL, or a stick override.
 //   ARMING, MANUAL_RC, AUTONOMOUS -> ESTOP on a stop condition (04 §5.2): E-stop sense not
-//     RELEASED, SwC KILL, RC lost or not ok, Layer B not off, angle_ok false, session lost
-//     (connected since boot, then not connected).
+//     RELEASED, SwC KILL, RC lost or not ok, Layer B not off, angle_ok false (only with a used
+//     steering sensor), session lost (connected since boot, then not connected).
 // Defaults of the pending decisions (04 §11), as 04 §5.1 states them:
 //   S1: never connected since boot -> arm allowed (safety.md §4.4 step 3 runs without a laptop);
 //       connected, then lost -> a stop condition and no arm until it reconnects or the board
 //       reboots.
 //   A1: stopped = net drive motion <= 1 tick in 200 ms (WheelOut::stopped, 04 §7).
-//   Z1: EstopSense owns the latch (06 §4.4); here it only blocks the arm.
+//   Z1: taken out (team decision 2026-12-19): no driver-zero latch blocks the arm; the crew
+//       checks the power-up (EstopSense header).
 // Layer B "unknown" counts as on (no arm, a stop condition): the MUX state cannot be told, and
 // the gate rule treats unknown like on too (04 §8.2).
 //
@@ -76,6 +77,13 @@ struct SupOut {
 
 class Supervisor {
  public:
+  Supervisor() = default;
+  // angle_required false = the vehicle's steering sensor is not used (VehicleParams::
+  // steer_sensor_used, config::kSteerSensorUsed, team decision 2026-12-19): angle_ok is then
+  // neither an arm condition nor a stop condition, unlike 04 §5.1 and §5.2. FAULT_ENCODER is
+  // still reported.
+  explicit Supervisor(bool angle_required) : angle_required_(angle_required) {}
+
   // One tick, step 3. link_up = the micro-ROS session is connected now. `last` is not read at
   // stage 3 (see above).
   SupOut Update(const AngleOut& angle, const WheelOut& wheel, const RcOut& rc,
@@ -87,6 +95,7 @@ class Supervisor {
   bool EstopNeutral() const { return state_ == SupervisorState::kEstopNeutral; }
 
  private:
+  bool angle_required_ = true;  // see Supervisor(bool)
   SupervisorState state_ = SupervisorState::kEstopNeutral;  // boot = ESTOP (04 §2 step 6)
   uint64_t arming_since_us_ = 0;
   bool ever_connected_ = false;  // S1

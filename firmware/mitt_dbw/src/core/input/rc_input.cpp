@@ -65,10 +65,6 @@ void RcInput::OnValidFrame(uint16_t steer_us, uint16_t throttle_us, uint16_t lay
   } else if (layer_b_us < config::kLayerBOffBelowUs) {
     layer_b_ = LayerB::kOff;
   }
-  // Z1 condition (2), judged on every frame (see header).
-  if (layer_b_ == LayerB::kOn && !(InDeadband(Stick(steer_us)) && InDeadband(Stick(throttle_us)))) {
-    zero_risk_frame_ = true;
-  }
 
   // SwC: the same position in kSwcConfirmFrames frames in a row.
   const SwcPos pos = Classify(mode_us);
@@ -90,7 +86,6 @@ void RcInput::OnValidFrame(uint16_t steer_us, uint16_t throttle_us, uint16_t lay
 RcOut RcInput::Update(ByteSpan bytes, uint64_t now_us) {
   SwcEvents events;
   const uint32_t valid_before = valid_;
-  zero_risk_frame_ = false;
   const size_t n = bytes.data != nullptr ? bytes.size : 0;
   for (size_t i = 0; i < n; ++i) {
     if (!decoder_.Feed(bytes.data[i])) continue;
@@ -125,7 +120,6 @@ RcOut RcInput::Update(ByteSpan bytes, uint64_t now_us) {
   const float steer = Stick(steer_us_);
   const float throttle = Stick(throttle_us_);
   out.sticks_centered = InDeadband(steer) && InDeadband(throttle);
-  out.zero_risk_frame = zero_risk_frame_;
   out.stick_override =
       fabsf(steer) >= config::kRcOverride || fabsf(throttle) >= config::kRcOverride;
   out.steer = InDeadband(steer) ? 0.0f : steer;

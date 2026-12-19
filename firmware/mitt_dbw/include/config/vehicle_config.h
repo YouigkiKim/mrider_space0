@@ -30,8 +30,8 @@
 // One string literal spliced across lines (backslash-newline): it prints as one line.
 #warning \
     "vehicle 2 constants are PLACEHOLDERS (k, c_L, c_R, meters_per_tick, \
-kDriveTicksSign). Measure them (06 §8 step 0) before the stage 2 angle checks. The stage 3 arm \
-needs a saved c0 in 1816..2224. Do not run closed-loop steering (stage 4) on the car with them."
+kDriveTicksSign), and its steering sensor is NOT USED (kSteerSensorUsed = false): the arm does \
+not wait for angle_ok. Do not run closed-loop steering (stage 4) on the car with them."
 
 namespace mitt::config {
 
@@ -58,8 +58,9 @@ constexpr float kSteerDegPerCount = 360.0f / 4096.0f;
 // c = 2048 + theta / k, rounded (2048 + 176.6 -> 2225, 2048 - 232.8 -> 1815).
 //   - They give a valid geometry (theta_L > 0 > theta_R) only for a stored c0 in 1816..2224, 409
 //     of the 4096 raw values. Any other c0 is still saved by the zero service, but the angle
-//     check then fails on every tick (angle_ok false, FAULT_ENCODER) and the stage 3 arm never
-//     happens; zeroing again saves the same c0, so only vehicle constants that match the saved
+//     check then fails on every tick (angle_ok false, FAULT_ENCODER) and, with kSteerSensorUsed
+//     true, the stage 3 arm never happens; zeroing again saves the same c0, so only vehicle
+//     constants that match the saved
 //     c0 clear it: measured c_L, c_R and the sign of k (06 §8 step 0).
 //   - Which kingpin carries the AS5600 is not recorded (04 §11 V2 assumes the front right one;
 //     docs/images/steering-sensing.svg draws it on the front left). If it is the front right
@@ -82,6 +83,16 @@ constexpr float kMetersPerTick = 0.643f / 36.0f;
 // kDriveTicksSign [MEASURE] 04 §7. TODO [MEASURE]: roll the car forward by hand and check that
 // drive_ticks grows; if not, set -1 (or swap the A and B wires) and record which was done.
 constexpr int8_t kDriveTicksSign = +1;
+
+// Steering sensor used [POLICY], team decision 2026-12-19: vehicle 2's AS5600 cannot be used. At
+// the bench the zero service answered "no AS5600 reading (I2C or magnet)" with the E-stop pressed,
+// and the team reports the sensor unusable. false: the Supervisor neither waits for angle_ok to
+// arm nor stops on angle_ok false (core::Supervisor), so an arm can raise the relay gate (pin 21);
+// FAULT_ENCODER is still reported in /mitt/dbw/status. This differs from docs/build/04-firmware.md
+// §5.1 (angle_ok is an arm condition) and §5.2 (its loss is a stop condition). Safe at stage 3
+// only, where the effort ceilings are 0 and the Teensy pulses stay neutral: no steering controller
+// (stage 4) may run without the sensor until the team decides how.
+constexpr bool kSteerSensorUsed = false;
 
 }  // namespace mitt::config
 
