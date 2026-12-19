@@ -33,8 +33,8 @@
 // One string literal spliced across lines (backslash-newline): it prints as one line.
 #warning \
     "vehicle 2 constants are PLACEHOLDERS (the end angles behind the pot k, meters_per_tick, \
-kDriveTicksSign), and its steering sensor is NOT USED (kSteerSensorUsed = false): the arm does \
-not wait for angle_ok. Do not run closed-loop steering (stage 4) on the car with them."
+kDriveTicksSign) and the pot mount is only taped (2026-12-20): run the loops on the car with the \
+wheels off the floor only, no floor driving with them."
 
 namespace mitt::config {
 
@@ -150,7 +150,9 @@ constexpr int8_t kDriveTicksSign = +1;
 // The drive loop (stage 5) needs this true and config::kSteerEffortCeiling above 0, (A) and (B)
 // both: config::kDriveEffortCeiling above 0 does not build otherwise (src/app/firmware.cpp,
 // 06 §8: stage 4 before stage 5).
-constexpr bool kSteerSensorUsed = false;
+// (A) set 2026-12-20: angle_ok held with the pot on vehicle 2 (/mitt/dbw/status faults 0 from
+// 4b0b719, 05:12-05:45, E-stop pressed and released, armed twice).
+constexpr bool kSteerSensorUsed = true;
 
 }  // namespace mitt::config
 
