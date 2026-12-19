@@ -30,33 +30,53 @@
 // One string literal spliced across lines (backslash-newline): it prints as one line.
 #warning \
     "vehicle 2 constants are PLACEHOLDERS (k, c_L, c_R, meters_per_tick, \
-kDriveTicksSign). Measure them (06 §8 step 0) before the stage 2 angle checks. Do not run \
-closed-loop steering (stage 4) on the car with them."
+kDriveTicksSign). Measure them (06 §8 step 0) before the stage 2 angle checks. The stage 3 arm \
+needs a saved c0 in 1816..2224. Do not run closed-loop steering (stage 4) on the car with them."
 
 namespace mitt::config {
 
 constexpr uint32_t kVehicle = 2;  // domain ID = kDomainIdBase + kVehicle = 12 (04 §9.1)
 
 // k [MEASURE] 04 §4.1. TODO [MEASURE]: k = (theta_L - theta_R) / (c_L - c_R) from bench
-// as5600_check and an angle gauge (06 §8 step 0, calibration.md §1.2). Placeholder: one 12-bit
-// turn per 360 deg, the Stage 0 placeholder.
+// as5600_check (c_L, c_R) and an angle gauge on the sensed wheel (theta_L, theta_R) (06 §8 step 0,
+// calibration.md §1.2), the raw difference wrapped into -2048..2047. The magnet cap should turn
+// 1:1 with its road wheel (docs/build/02-mechanical.md §2.3; the bolt-head mark test is recorded
+// for vehicle #1 only), so the fit should give +-360/4096: + when the raw value grows toward the
+// left lock (theta_L > 0). With the end angles below (35.98 deg lock to lock) |c_L - c_R| is then
+// about 409 counts (387..432 with 1 deg per end); far from that, re-check the mount and the end
+// angles. Placeholder: +360/4096, one 12-bit turn per 360 deg (the Stage 0 one); the sign is not
+// measured.
 constexpr float kSteerDegPerCount = 360.0f / 4096.0f;
 
-// c_L, c_R [MEASURE] 04 §4.1. TODO [MEASURE]: the raw values at full left and full right lock
-// (bench as5600_check, 06 §8 step 0). Placeholders derived from the end angles measured
-// 2026-11-28 on the front right wheel, theta_L = +15.52 deg and theta_R = -20.46 deg
-// (docs/03_validation/04_simulation/01_sim_vs_real.md), with the placeholder k and c0 = 2048:
-// c = 2048 + theta / k, rounded (2048 + 176.6 -> 2225, 2048 - 232.8 -> 1815). With a stored c0
-// far from 2048 they do not describe the car.
+// c_L, c_R [MEASURE] 04 §4.1. TODO [MEASURE]: the raw values at full left and full right lock,
+// read with bench as5600_check in the same sitting as c0 (06 §8 step 0, calibration.md §1.2).
+// Placeholders: the end angles of the front right wheel, measured 2026-11-28 by the simulation
+// team from lines drawn along the wheel and trigonometry, not with an angle gauge
+// (ros2_ws/src/mitt_description/config/vehicles/vehicle2.yaml from c0b4828,
+// docs/03_validation/04_simulation/01_sim_vs_real.md), theta_L = +15.52 deg (outer) and
+// theta_R = -20.46 deg (inner), turned into raw values with the placeholder k and c0 = 2048:
+// c = 2048 + theta / k, rounded (2048 + 176.6 -> 2225, 2048 - 232.8 -> 1815).
+//   - They give a valid geometry (theta_L > 0 > theta_R) only for a stored c0 in 1816..2224, 409
+//     of the 4096 raw values. Any other c0 is still saved by the zero service, but the angle
+//     check then fails on every tick (angle_ok false, FAULT_ENCODER) and the stage 3 arm never
+//     happens; zeroing again saves the same c0, so only vehicle constants that match the saved
+//     c0 clear it: measured c_L, c_R and the sign of k (06 §8 step 0).
+//   - Which kingpin carries the AS5600 is not recorded (04 §11 V2 assumes the front right one;
+//     docs/images/steering-sensing.svg draws it on the front left). If it is the front right
+//     one, the measured values should give k wrap(c_L - c0) = +15.52 deg and
+//     k wrap(c_R - c0) = -20.46 deg within 1 deg (borrowed from calibration.md §1.4, [POLICY]):
+//     about 177 and 233 counts from c0 in magnitude.
 constexpr uint16_t kSteerRawLeft = 2225;
 constexpr uint16_t kSteerRawRight = 1815;
 
-// meters_per_tick [MEASURE] 04 §7. TODO [MEASURE]: the rollout (calibration.md §2.1). Until then
-// the temporary value of 04 §7: the loaded rolling circumference 0.643 m
-// (ros2_ws/src/mitt_description/config/vehicles/vehicle2.yaml, 2026-10-30) over 36 counts per
-// wheel revolution (18 magnets -> 9 electrical cycles x4 decoding, docs/build/06-bench-test.md
-// Stage 4 table "36 counts/rev (computed)"): ~17.9 mm per tick. 04 §7 also asks to check that
-// 0.643 m is the wheel that carries the encoder.
+// meters_per_tick [MEASURE] 04 §7. TODO [MEASURE]: the rollout (calibration.md §2.1 step 3: push
+// the car a taped 10 m, meters_per_tick = L / |delta drive_ticks|, 3 runs averaged). Until then
+// the temporary value of 04 §7: the loaded rolling circumference 0.643 m, a mark on the tire
+// rolled one revolution, 2026-10-30 (ros2_ws/src/mitt_description/config/vehicles/vehicle2.yaml
+// from c0b4828), over 36 counts per wheel revolution (18 magnets -> 9 electrical cycles x4
+// decoding, docs/build/06-bench-test.md Stage 4 table "36 counts/rev (computed)", not yet
+// counted on this car): ~17.9 mm per tick. Which wheel was rolled is not recorded: 04 §7 asks to
+// check that 0.643 m is the wheel that carries the encoder.
 constexpr float kMetersPerTick = 0.643f / 36.0f;
 
 // kDriveTicksSign [MEASURE] 04 §7. TODO [MEASURE]: roll the car forward by hand and check that
