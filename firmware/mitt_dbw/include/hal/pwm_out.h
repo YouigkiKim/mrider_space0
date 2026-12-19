@@ -29,8 +29,10 @@ class PwmOut {
   static constexpr uint32_t kNeutralDuty = PulseDutyCounts(config::kPulseNeutralUs);
 
   // Boot step 2 (04 §2): resolution, frame rate, both lines at the neutral constant, then the
-  // pads at weak drive and slow edges (config kPwmPadDse, kPwmPadSpeed).
-  void BeginNeutral();
+  // pads at weak drive and slow edges (config kPwmPadDse, kPwmPadSpeed). mirror_steer: the
+  // vehicle's longer steering pulse turns RIGHT (vehicle_config.h kSteerPulseSign -1), so Write()
+  // mirrors the steering pulse around neutral and + effort still turns left.
+  void BeginNeutral(bool mirror_steer);
 
   // Tick step 6, after the relay gate (04 §3). The caller (core::OutputArbiter, 04 §8.1) keeps
   // every non-neutral pulse in kPulseMinUs..kPulseMaxUs.
@@ -38,6 +40,8 @@ class PwmOut {
 
  private:
   static uint32_t Duty(const core::Pulse& p);
+
+  bool mirror_steer_ = false;
 };
 
 }  // namespace mitt::hal

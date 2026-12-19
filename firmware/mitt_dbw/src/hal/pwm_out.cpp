@@ -26,7 +26,8 @@ uint32_t PwmOut::Duty(const core::Pulse& p) {
   return PulseDutyCounts(p.us);
 }
 
-void PwmOut::BeginNeutral() {
+void PwmOut::BeginNeutral(bool mirror_steer) {
+  mirror_steer_ = mirror_steer;
   analogWriteResolution(config::kPwmResolutionBits);
   // Pins 2 and 3 share FlexPWM4 submodule 2, so one call sets both; set each pin anyway, as
   // Stage 0 did, so this does not depend on that sharing.
@@ -45,7 +46,11 @@ void PwmOut::BeginNeutral() {
 void PwmOut::Write(const core::Pulse& steer, const core::Pulse& drive) {
   // analogWrite() loads a new width at the start of the next PWM period (04 §8.2); writing the
   // same width again changes nothing on the pin.
-  analogWrite(config::kPinPwmSteer, Duty(steer));
+  // The steering pulse is mirrored around neutral on a car whose longer pulse turns RIGHT
+  // (BeginNeutral's mirror_steer): 1000-2000 us maps onto itself, neutral stays neutral.
+  core::Pulse s = steer;
+  if (mirror_steer_ && !s.neutral) s.us = 2.0f * config::kPulseNeutralUs - s.us;
+  analogWrite(config::kPinPwmSteer, Duty(s));
   analogWrite(config::kPinPwmDrive, Duty(drive));
 }
 

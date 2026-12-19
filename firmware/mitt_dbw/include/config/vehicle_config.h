@@ -154,6 +154,18 @@ constexpr int8_t kDriveTicksSign = +1;
 // 4b0b719, 05:12-05:45, E-stop pressed and released, armed twice).
 constexpr bool kSteerSensorUsed = true;
 
+// kSteerPulseSign [MEASURE] 2026-12-20, team decision: on vehicle 2 a steering pulse longer than
+// 1500 us turns the wheels RIGHT. Layer B shows it (transmitter CH1 right, a longer pulse, turns
+// the wheels right, as intended), and so did the first arm (stage 4, eafda41): the loop's
+// shorter pulse (target to the right) turned the wheels left and the runaway check latched. The
+// pot sign (+ = left) is right: the left lock is raw 3719, and a left turn pushed by hand read
+// +10.7 deg with the IMU yawing left (2026-12-20). Swapping the motor wires would reverse Layer B
+// and the CH1 reading, so the pin code mirrors the steering pulse around neutral
+// (hal/pwm_out.cpp, set by app::Firmware) and every judgement keeps + effort = left. This departs from the rule "fix
+// the wire, never a sign in firmware" (team design 04 §6, docs/build/07-manual-drive.md §7.4
+// step 4, which is about the drive and STOCK agreeing on forward). +1 = no mirror.
+constexpr int8_t kSteerPulseSign = -1;
+
 }  // namespace mitt::config
 
 #else

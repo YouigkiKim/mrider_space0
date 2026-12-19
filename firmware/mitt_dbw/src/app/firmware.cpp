@@ -60,7 +60,10 @@ Firmware::Firmware()
 // Teensy it can block for up to 2 s (04 §2).
 void Firmware::Setup() {
   watchdog_.Begin();       // (1) first, before any output is driven; reads the reset cause
-  pwm_.BeginNeutral();     // (2) pins 2 and 3 at the neutral duty constant, 50 Hz
+  static_assert(config::kSteerPulseSign == 1 || config::kSteerPulseSign == -1,
+                "kSteerPulseSign is +1 or -1 (vehicle_config.h)");
+  pwm_.BeginNeutral(config::kSteerPulseSign < 0);  // (2) pins 2 and 3 at the neutral duty
+                                                  //     constant, 50 Hz
   relay_gate_.BeginLow();  //     pin 21 LOW (STOCK)
   BeginAngleSensor();      // (3) inputs: the steering sensor (pot on pin 18, or Wire 18/19),
   encoder_.Begin();        //     QDC on pins 0 and 1,
