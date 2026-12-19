@@ -38,6 +38,13 @@
 //        S / D / B = sine on steer / drive / both: amplitude 0.10, period 2 s, 3 cycles, then neutral
 //        0 or space = both neutral now (also ends a sine)    f = next frame rate (only while neutral)
 //        H = hang test (steering channel)
+//        g = relay MUX gate, pin 21: LOW (STOCK) <-> HIGH (DBW), only at neutral. 0/space also drops it.
+//
+// RELAY MUX GATE (pin 21, firmware kPinRelayGate): on a car with the relay board (vehicle 2) the
+// steering and drive motors reach the MDDS30 only while pin 21 is HIGH. The firmware raises it only
+// once armed; this sketch holds it LOW from boot and raises it only on g, at neutral. Wait about
+// 150 ms after g (relay contacts settle, mitt_config.h kArmingMaxMs) before an effort key. Without
+// the relay board the gate changes nothing.
 //
 // STEERING SENSOR: one build per sensor, never both on pin 18.
 //   pio run -e pwm_effort_check      the AS5600 on Wire (pins 18/19), the original pin table.
@@ -62,6 +69,7 @@ constexpr float kSpanUs = 500.0f;
 constexpr float kEffortCap = 0.15f;     // open loop on a bench: never more than this
 constexpr uint32_t kPulseMs = 1000;     // every press is a 1 s pulse, then back to neutral
 constexpr uint32_t kWatchdogMs = 250;   // keep equal to mitt_config.h kWatchdogMs
+constexpr uint8_t kPinGate = 21;        // relay MUX gate = mitt_config.h kPinRelayGate: HIGH = DBW
 
 #if defined(STEER_POT)
 constexpr uint8_t kPinPot = 18;  // A4, was Wire SDA (AS5600), vehicle 2 [POLICY]
@@ -116,6 +124,7 @@ bool g_sine_drive = false;
 uint32_t g_sine_t0_ms = 0;
 uint32_t g_sine_print_ms = 0;
 bool g_hang_armed = false;
+bool g_gate = false;  // pin 21: false = LOW = STOCK (boot), true = HIGH = DBW
 uint32_t g_hang_at_ms = 0;
 int32_t g_raw_at_start = -1;
 uint32_t g_last_print_ms = 0;
@@ -138,6 +147,13 @@ void WritePulses() {
 }
 
 bool SineActive() { return g_sine_steer || g_sine_drive; }
+
+void SetGate(bool high) {
+  digitalWrite(kPinGate, high ? HIGH : LOW);
+  g_gate = high;
+  Serial.println(high ? F("gate HIGH (DBW): the motors are on the MDDS30. Wait ~150 ms, then an effort key.")
+                      : F("gate LOW (STOCK): the motors are off the MDDS30."));
+}
 
 void StopSine() {
   if (!SineActive()) return;
@@ -221,6 +237,7 @@ void StartEffort(float e) {
   g_effort = e;
   g_effort_until_ms = millis() + kPulseMs;
   WritePulses();
+  if (!g_gate) Serial.println(F("  (gate LOW: with the relay board the motor is on STOCK; press 0, then g)"));
   Serial.printf("effort %+.2f for %lu ms  (pulse %.1f us)\n", (double)e, (unsigned long)kPulseMs,
                 (double)(kNeutralUs + e * kSpanUs));
 }
@@ -257,6 +274,9 @@ void setup() {
   cfg.timeout = kWatchdogMs;  // milliseconds for WDT3
   g_wdt.begin(cfg);
 
+  pinMode(kPinGate, OUTPUT);
+  digitalWrite(kPinGate, LOW);  // STOCK until g
+
   analogWriteResolution(kResBits);
   analogWriteFrequency(kPinSteer, Rate());
   analogWriteFrequency(kPinDrive, Rate());
@@ -284,6 +304,7 @@ void PrintBanner() {
   Serial.println(F("MRider bench -- steering/drive effort, sign, sine, frame rate, hang test"));
   Serial.println(F("CURRENT-LIMITED SUPPLY, WHEELS OFF. steer 1/2/3 +, 4/5/6 -; drive q/w/e +, a/s/d -;"));
   Serial.println(F("S/D/B = sine steer/drive/both; 0 or space = stop; f = frame rate; H = hang test (250 ms)"));
+  Serial.println(F("g = relay gate pin 21 LOW/HIGH at neutral (relay board: motors move only while HIGH)"));
 #if defined(STEER_POT)
   Serial.println(F("steering sensor: pot on pin 18 (A4), Wire never started (vehicle 2)"));
 #else
@@ -325,7 +346,19 @@ void loop() {
       case 'D': StartSine(false, true); break;
       case 'B': StartSine(true, true); break;
       case '0':
-      case ' ': StopSine(); EndEffort(); EndDrive(); break;
+      case ' ':
+        StopSine();
+        EndEffort();
+        EndDrive();
+        if (g_gate) SetGate(false);
+        break;
+      case 'g':
+        if (g_effort != 0.0f || g_drive != 0.0f || SineActive()) {
+          Serial.println(F("gate changes only at neutral (0 or space first)"));
+          break;
+        }
+        SetGate(!g_gate);
+        break;
       case 'f':
         if (g_effort != 0.0f || g_drive != 0.0f) {
           Serial.println(F("frame rate changes only at neutral"));
