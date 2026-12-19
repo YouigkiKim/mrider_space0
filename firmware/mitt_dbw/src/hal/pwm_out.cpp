@@ -34,6 +34,12 @@ void PwmOut::BeginNeutral() {
   analogWriteFrequency(config::kPinPwmDrive, static_cast<float>(config::kPwmFrameHz));
   analogWrite(config::kPinPwmSteer, kNeutralDuty);
   analogWrite(config::kPinPwmDrive, kNeutralDuty);
+  // Weak drive, slow edges (config kPwmPadDse): the core's reset-value pad couples the edges into
+  // Wire1 (the BNO085). analogWrite() sets the pin mux only, never this pad register, so the
+  // setting stays for every later Write().
+  constexpr uint32_t kPad = IOMUXC_PAD_DSE(config::kPwmPadDse) | IOMUXC_PAD_SPEED(config::kPwmPadSpeed);
+  *portControlRegister(config::kPinPwmSteer) = kPad;
+  *portControlRegister(config::kPinPwmDrive) = kPad;
 }
 
 void PwmOut::Write(const core::Pulse& steer, const core::Pulse& drive) {

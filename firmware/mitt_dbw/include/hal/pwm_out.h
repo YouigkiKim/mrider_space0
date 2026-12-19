@@ -28,7 +28,8 @@ class PwmOut {
   // 1500 us at 50 Hz and 15 bit: 2457.6 -> 2458 counts, ~1500.2 us on the pin (04 §8.1).
   static constexpr uint32_t kNeutralDuty = PulseDutyCounts(config::kPulseNeutralUs);
 
-  // Boot step 2 (04 §2): resolution, frame rate, both lines at the neutral constant.
+  // Boot step 2 (04 §2): resolution, frame rate, both lines at the neutral constant, then the
+  // pads at weak drive and slow edges (config kPwmPadDse, kPwmPadSpeed).
   void BeginNeutral();
 
   // Tick step 6, after the relay gate (04 §3). The caller (core::OutputArbiter, 04 §8.1) keeps

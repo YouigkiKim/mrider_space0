@@ -258,6 +258,15 @@ constexpr float kPulseUsPerEffort = 500.0f;  // [POLICY] §8.1: pulse = 1500 + e
 constexpr uint32_t kPwmFrameHz = 50;         // [MEASURE] dbw.md §12 "measure at Stage 1, then pin"
                                              //   (MS2). Pins 2 and 3 share one FlexPWM timer
 constexpr uint8_t kPwmResolutionBits = 15;   // [POLICY] at 50 Hz one count = 0.61 us
+// Pad drive of pins 2 and 3 (IOMUXC SW_PAD_CTL: DSE drive strength, SPEED; SRE stays 0 = slow
+// slew). analogWrite() leaves the pad at its reset value (cores/teensy4/pwm.c "TODO: pad config
+// register"): DSE 6, SPEED 2. [MEASURE] vehicle 2, 2026-12-20: with that pad, the pulse edges
+// broke Wire1 reads of the BNO085 mid-packet (Teensy I2C kShort, then the BNO085 NAKs for 4-7 s),
+// /imu/data came in short bursts ~14 s apart; with the PWM off, or with DSE 1 / SPEED 0, no read
+// failed in 40 s (~120 samples/s). DSE 1 = R0 (150 ohm at 3.3 V): an edge of tens of ns into the
+// signal MUX, nothing for a 1000-2000 us servo pulse.
+constexpr uint8_t kPwmPadDse = 1;    // [MEASURE] weakest drive (i.MX RT1060 RM, SW_PAD_CTL DSE)
+constexpr uint8_t kPwmPadSpeed = 0;  // [MEASURE] 50 MHz, the slowest setting
 constexpr uint32_t kGateDropPwmPeriods = 2;  // [POLICY] §8.2 G2: neutral for two PWM periods
                                              //   after centering, then the gate goes LOW
 constexpr uint32_t kGateDropAfterNeutralUs =
