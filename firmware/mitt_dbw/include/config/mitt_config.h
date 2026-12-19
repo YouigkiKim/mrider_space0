@@ -292,10 +292,22 @@ constexpr uint32_t kDriveWindowMs = 200;         // [POLICY] speed and decisions
 constexpr int32_t kDriveStillTicks = 1;          // [POLICY] "stopped" = net motion <= 1 tick in
                                                  //   the window (also arm condition A1, §5.1)
 constexpr int32_t kDriveFirstMoveTicks = 2;      // [POLICY] first-move cap until 2 ticks with u
-constexpr uint32_t kDriveNoRespMs = 1000;        // [POLICY] watch 1: no motion under effort, 1 s
+// Watches 1 and 4 were 1 s and 0.3 s. 2026-12-20 07:10:46, vehicle 2 on the floor, ROS teleop at
+// 0.25 m/s (measured ~0.28) with the steering at the left stop: the encoder counted 28 ticks, then
+// went 28, 27, 28, 27 while the car still drove, and watch 4 latched exactly 0.30 s after the
+// window read "stopped". The same shape as the wheels-up dropout (28 counted, ~8 of 36 per wheel
+// turn lost on one channel): a blind stretch of ~8 ticks (~14 cm). Until the encoder is fixed:
+// - watch 4 arms only after a window of >= kDriveRunTicks (3 ticks, ~0.27 m/s), where 14 cm takes
+//   <= 0.53 s, so 0.8 s rides it out. Kept below watch 1, so a running car stopped by a wall still
+//   latches as watch 4, and it still holds u and the integral from the first stopped window.
+// - watch 1 sees the same stretch at low speed: 14 cm at 0.1 m/s is 1.4 s while the PI winds the
+//   effort past u_noresp (FF 0.09 + I up to 0.10). 2 s covers it down to ~0.08 m/s.
+// Watch 3 (K) is unchanged: below 0.5 m/s even a fully stuck channel gives <= K changes per window
+// (test_input.cpp), so it cannot fire at the speeds driven here.
+constexpr uint32_t kDriveNoRespMs = 2000;        // [POLICY] watch 1: no motion under effort, 2 s
 constexpr uint32_t kDriveStartPolarityMs = 200;  // [POLICY] watch 2: start polarity is checked
                                                  //   after CRP lasted 200 ms
-constexpr uint32_t kDriveRunDropMs = 300;        // [POLICY] watch 4: effort held for 0.3 s: latch
+constexpr uint32_t kDriveRunDropMs = 800;        // [POLICY] watch 4: effort held for 0.8 s: latch
 // AUTONOMOUS speed deadband, team default (04 §7 has none: "목표 = command.speed"). FF adds
 // sign(v_ref) x u_static, so any nonzero command, even 1e-6 m/s left over on the laptop side,
 // pushes with at least u_static and never reaches CRP: the car creeps (06-bench-test.md 5a "no
@@ -374,6 +386,8 @@ static_assert(kDriveRollingTicks >= kDriveStillTicks,
 static_assert(kDriveRollingTicks < kDriveSignTicks, "M must exceed N (§7 watch 2)");
 static_assert(kDriveRunTicks > kDriveStillTicks,
               "K_run must be motion, not stillness (§7 watch 4)");
+static_assert(kDriveRunDropMs < kDriveNoRespMs,
+              "a running car that stops dead must latch as watch 4, before watch 1");
 static_assert(kDriveAccelMax > 0.0f && kDriveIntegralMax >= 0.0f, "a_max > 0, I cap >= 0");
 static_assert(kDriveCmdDeadbandMps >= 0.0f && kDriveCmdDeadbandMps < kDriveVmaxRev,
               "the AUTONOMOUS speed deadband must leave both directions a target");
