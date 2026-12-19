@@ -245,7 +245,11 @@ constexpr float kSteerEffortMaxDefault = 0.30f;  // [TUNE] §6 bench gains "effo
 // (stall current under the 5 A fuse); the bench start value is a separate commit made at the
 // bench, after the one that sets kSteerSensorUsed true (config/vehicle_config.h (A), (B); 06 §8
 // stage 4: pwm_effort_check, MS2, a current-limited supply first).
-constexpr float kSteerEffortCeiling = 0.0f;  // [MEASURE] §6, MS16
+// (B) bench start value 2026-12-20, vehicle 2, wheels off the floor: open-loop 0.05, 0.10 and 0.15
+// from bench pwm_effort_check_pot (ab65f3b) did not move the steering (pot raw change 0), so the
+// start is effort_max 0.30. The open-loop sign was not seen; the runaway check (kRunaway*) guards
+// the first motion. MS16 (stall current) not measured yet.
+constexpr float kSteerEffortCeiling = 0.30f;  // [MEASURE] §6, MS16
 
 static_assert(kSteerEffortCeiling >= 0.0f && kSteerEffortCeiling <= 1.0f,
               "an effort ceiling is a fraction of the full pulse swing");
