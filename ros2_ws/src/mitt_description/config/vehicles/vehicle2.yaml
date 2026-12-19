@@ -38,3 +38,8 @@ steer_limit_deg: 15.52     # deg  front right wheel, full left lock (outer), 202
 # front of the LiDAR showed at 180 deg in /scan, the laptop behind it at 0 deg and a chair
 # on the right on the scan's left side (2026-12-20, real_stack on the car).
 lidar_yaw_deg: 180.0      # deg  laser_link yaw, hand and chair test, 2026-12-20
+
+# The LiDAR sits near the front axle, not on a mast at 45 % of the wheelbase.
+# Rough tape from the rear axle centre and the floor; refine x with calibration.md 4.3 (wall).
+lidar_x: 0.62             # m  rear axle centre -> LiDAR centre, tape (rough), 2026-12-20
+lidar_z: 0.40             # m  floor -> LiDAR scan window, tape (rough), 2026-12-20

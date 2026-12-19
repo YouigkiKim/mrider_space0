@@ -180,9 +180,9 @@ Teensy ──/mitt/dbw/status (best-effort, ~208 Hz)──▶ MittSystem.read() 
 | `ros2_ws/src/mitt_description/urdf/mitt_ros2_control.xacro` | `sim:=false` 블록에 `<param>` 13개, `calibration_dir` 없으면 `xacro.fatal` | 플러그인이 L, w, r, meters_per_tick을 받아야 한다. 거짓인 `xacro:unless` 안은 평가되지 않으므로 시뮬레이터 URDF는 설치 경로 문자열 말고는 같다(검증 문서) |
 | `ros2_ws/src/mitt_bringup/launch/real.launch.py` | `calibration_dir` 인자, 사전 검사 4번(`odom.yaml` 존재·차량 번호·양수 `meters_per_tick`), xacro에 `calibration_dir:=` | 보정 파일이 없는 채로 뜨면 플러그인 `on_init`에서야 죽는다. 기존 거절 방식에 맞춰 시작 전에 말한다 |
 | 같은 파일 | 사전 검사 5번: `ROS_LOCALHOST_ONLY=1`이면 거절 | 아래 |
-| `ros2_ws/src/mitt_description/config/mitt_dimensions.yaml` | 키 `lidar_yaw_deg: 0.0` 하나 | 아래 "라이다 방향" |
-| `ros2_ws/src/mitt_description/urdf/mitt_sensors.xacro` | `laser_joint`의 yaw를 `lidar_yaw_deg`로 | 같은 곳 |
-| `ros2_ws/src/mitt_description/config/vehicles/vehicle2.yaml` | `lidar_yaw_deg: 180.0` | 같은 곳 |
+| `ros2_ws/src/mitt_description/config/mitt_dimensions.yaml` | 키 `lidar_yaw_deg: 0.0`, `lidar_x/y/z: 0.0` | 아래 "라이다 방향과 위치" |
+| `ros2_ws/src/mitt_description/urdf/mitt_sensors.xacro` | `laser_joint`의 yaw를 `lidar_yaw_deg`로, `lidar_z`가 0이 아니면 부모를 `base_link`로 하고 위치를 `lidar_x/y/z`로 | 같은 곳 |
+| `ros2_ws/src/mitt_description/config/vehicles/vehicle2.yaml` | `lidar_yaw_deg: 180.0`, `lidar_x: 0.62`, `lidar_z: 0.40` | 같은 곳 |
 
 **`ROS_LOCALHOST_ONLY`: 원본은 1, 실차 셸은 0.**
 
@@ -197,7 +197,7 @@ Teensy ──/mitt/dbw/status (best-effort, ~208 Hz)──▶ MittSystem.read() 
 - 대안(미측정): agent에 `FASTRTPS_DEFAULT_PROFILES_FILE`로 127.0.0.1 전용 UDP transport 프로파일을 주면 1을 유지한 채 섬을 지킬 수 있을 것이다.
   실차에서 확인한 뒤 바꾼다면 사전 검사 5번을 함께 고친다.
 
-**라이다 방향: 2호차는 `lidar_yaw_deg: 180`.**
+**라이다 방향과 위치: 2호차는 `lidar_yaw_deg: 180`, 앞축 근처 (0.62, 0, 0.40) m.**
 
 - 발견(2026-12-20, `docs/design/calibration.md` §4.3 2단계): 라이다 앞(차 진행 방향)에 댄 손이 `/scan` 180°에, 뒤의 노트북이 0°에,
   오른쪽 의자가 스캔 왼쪽에 나왔다. 원본 URDF는 라이다 0°가 차 앞(+x)이라고 가정한다(`laser_joint` rpy 0).
@@ -208,7 +208,12 @@ Teensy ──/mitt/dbw/status (best-effort, ~208 Hz)──▶ MittSystem.read() 
 - 영향: `vehicle2.yaml`은 팀이 main에 올리는 유일한 파일(그 파일 머리말)인데, 이 키는 기본 파일과 xacro 수정이 먼저 있어야 한다.
   교수님 저장소에 올릴 때는 이 두 파일 수정을 함께 제안해야 한다.
 - 확인: 수정 뒤 TF base_link→laser_link가 (0.241, 0, 0.590), yaw 180°. 노트북이 −179°(차 기준 0.20 m), 오른쪽 의자가 −89°에 나왔다.
-  x·y·z와 미세 yaw는 아직 §4.2(줄자·수평계)와 §4.3 1단계(벽)로 재지 않았다.
+- 위치(§4.2, 줄자, 2026-12-20): 팀이 잰 값은 뒷축 중심에서 앞으로 0.62 m(앞축 근처), 바닥에서 0.40 m다. 원본 URDF는 라이다를
+  축간거리 45 % 지점의 마스트 위(0.241, 0, 0.590)에 둔다. x가 38 cm 다르면 차가 돌 때 스캔 원점이 다른 원을 그려 SLAM이 어긋난다.
+  `mast_height`를 낮추는 방법은 카메라까지 옮기고 마스트 길이가 5 mm가 되어 쓰지 않았다. 대신 `lidar_x/y/z` 키를 만들었다.
+  `lidar_z`가 0(기본)이면 예전처럼 마스트 위에 두고, 0이 아니면 `base_link` 기준 그 위치에 둔다. 바꾼 뒤 0·1·3·88번과 시뮬레이터 URDF는
+  바이트 단위로 같고, 2번만 `laser_joint`의 부모와 위치가 바뀌었다. 2호차 트윈에서는 라이다가 모델 보닛 윗면(약 0.375 m) 2.5 cm 위에 온다.
+  `lidar_y`는 재지 않아 적지 않았다(기본 0). 줄자 값은 대략값이라 x와 미세 yaw는 §4.3 1단계(벽)로 다듬어야 한다.
 
 - `calibration_dir`를 비우면 설치된 `mitt_bringup` share에서 위로 8단계까지 올라가며 `config/calibration/odom.yaml`을 찾는다
   (`ros2_ws/install/mitt_bringup/share/mitt_bringup` → 저장소 루트). 다른 곳에 설치했다면 `calibration_dir:=`로 준다.
@@ -286,7 +291,7 @@ scratch에서 만든 참조 구현(테스트 27개 통과)을 옮긴 뒤, 가짜
 | teleop 조향 | `scale_angular 0.8`이면 0.5 m/s에서 φ = 40.6°로 포화(동작은 정상) | 참고 |
 | 조향 재보정 | 2026-12-20 좌·우 한계를 다시 재고 영점을 저장했다(c_L 3719, c_R 3230, c0 3503, k 0.07358 °/count). `vehicle_config.h`는 `firmware/steer-pot` 8e76e33, 기록은 `config/calibration/steering.yaml` | 완료 |
 | FAULT_ENCODER와 속도 | 묶을지 | `[POLICY]` |
-| 라이다 외부 파라미터 | yaw 180°만 확인. x 0.241(축간거리 × 0.45 설계값), z 0.590(마스트 높이 추정), 미세 yaw는 `calibration.md` §4.2·§4.3 미실시. x·y를 바꾸려면 키가 더 필요하다 | 다음 |
+| 라이다 외부 파라미터 | yaw 180°(손 시험), x 0.62·z 0.40(줄자 대략값). y와 미세 yaw·x는 `calibration.md` §4.3 1단계(벽) 미실시 | 다음 |
 
 ## 마지막 갱신
 

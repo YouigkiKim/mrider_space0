@@ -189,7 +189,7 @@ ros2 run tf2_ros tf2_echo odom base_link               # 차를 손으로 밀면
 | `meters_per_tick` (rollout, `calibration.md` §2.1) | `config/calibration/odom.yaml` | launch만 다시. 펌웨어 `kMetersPerTick`도 같은 커밋으로 |
 | 조향 c0·c_L·c_R·k | 펌웨어 `vehicle_config.h`, 기록은 `config/calibration/steering.yaml` | 펌웨어 업로드. 노트북은 바꿀 것 없음 |
 | 차량 치수(L, w, r) | `ros2_ws/src/mitt_description/config/vehicles/vehicle2.yaml` | `colcon build --packages-select mitt_description`. 컨트롤러와 플러그인이 함께 바뀐다 |
-| 라이다 방향 `lidar_yaw_deg` (`calibration.md` §4.3) | 같은 파일 | 같은 빌드 뒤 launch를 다시 띄운다(`robot_state_publisher`가 시작할 때 읽는다) |
+| 라이다 방향 `lidar_yaw_deg`, 위치 `lidar_x/y/z` (`calibration.md` §4.2·§4.3. `lidar_z` 0이면 마스트 위 설계 위치) | 같은 파일 | 같은 빌드 뒤 launch를 다시 띄운다(`robot_state_publisher`가 시작할 때 읽는다) |
 
 ## 7. 막혔을 때
 
