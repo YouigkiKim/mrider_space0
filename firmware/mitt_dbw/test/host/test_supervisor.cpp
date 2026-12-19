@@ -10,6 +10,8 @@
 
 #include <stdint.h>
 
+#include <optional>
+
 #include "check.h"
 #include "config/mitt_config.h"
 #include "core/input/angle_check.h"
@@ -42,7 +44,8 @@ using mitt::test::NoMagnet;
 
 // A Supervisor fed hand-made block results, every condition for an arm in place except the edge.
 struct SupRig {
-  SupRig() {
+  // angle_required false = a vehicle whose steering sensor is not used (Supervisor(bool)).
+  explicit SupRig(bool angle_required = true) : sup(angle_required) {
     angle.ok = true;
     rc.ok = true;
     rc.lost = false;
@@ -344,6 +347,56 @@ void test_session_lost_stops_and_blocks_arm_until_it_reconnects() {
   CHECK(rig.ArmEdge().arm);
 }
 
+// A vehicle whose steering sensor is not used (config::kSteerSensorUsed false, team decision
+// 2026-12-19): angle_ok neither arms nor stops, the fault bit is still shown, and every other
+// arm and stop condition is as before.
+void test_unused_steering_sensor_arms_and_runs_without_angle_ok() {
+  SupRig rig(/*angle_required=*/false);
+  rig.angle.ok = false;
+  CHECK(rig.ArmEdge().arm);
+  for (int i = 0; i < 30; ++i) rig.Step();
+  CHECK(rig.out.state == SupervisorState::kManualRc);  // not a stop condition either
+  CHECK(rig.out.faults == mitt::core::kFaultEncoder);  // still reported
+  rig.estop.phase = EstopPhase::kPressed;              // the E-stop still stops
+  CHECK(rig.Step().state == SupervisorState::kEstopNeutral);
+}
+
+void test_unused_steering_sensor_keeps_every_other_arm_condition() {
+  for (int broken = 0; broken < 8; ++broken) {
+    SupRig rig(/*angle_required=*/false);
+    rig.angle.ok = false;
+    switch (broken) {
+      case 0:
+        rig.rc.sticks_centered = false;
+        break;
+      case 1:
+        rig.rc.ok = false;
+        break;
+      case 2:
+        rig.estop.phase = EstopPhase::kHoldoff;
+        break;
+      case 3:
+        rig.estop.phase = EstopPhase::kPressed;
+        break;
+      case 4:
+        rig.rc.layer_b = LayerB::kOn;
+        break;
+      case 5:
+        rig.rc.layer_b = LayerB::kUnknown;
+        break;
+      case 6:
+        rig.wheel.stopped = false;
+        break;
+      case 7:
+        rig.estop.z1 = true;
+        break;
+    }
+    const SupOut out = rig.ArmEdge();
+    CHECK(!out.arm);
+    CHECK(out.state == SupervisorState::kEstopNeutral);
+  }
+}
+
 void test_last_tick_gate_does_not_change_stage_3_decisions() {
   // FromLastTick is read from stage 4 on (CENTERING's "gate LOW" reason).
   for (int g = 0; g < 3; ++g) {
@@ -394,6 +447,39 @@ void test_reference_latch_survives_arm_requests_neutral_and_a_long_estop_cycle()
   CHECK((rig.out.status.faults & mitt::core::kFaultEncoder) != 0);
 }
 
+// The bench case of 2026-12-19 through DbwLogic: no c0 stored, the AS5600 without a usable
+// reading, the sensor marked unused. The arm raises the gate; the E-stop takes it LOW in the tick.
+void test_unused_steering_sensor_raises_the_gate_without_c0_or_a_reading() {
+  mitt::core::VehicleParams v = mitt::test::Vehicle2Like();
+  v.steer_sensor_used = false;
+  LogicRig rig(v);
+  rig.Boot(std::nullopt, /*pin20_high=*/false);
+  rig.angle = NoMagnet(kC0);
+  rig.Run(300);
+  CHECK(Release(rig));
+  FlipToManual(rig);
+  CHECK(rig.state() == SupervisorState::kManualRc);
+  CHECK(rig.out.actuator.gate_pin_high());
+  CHECK(rig.out.actuator.steer.us == 1500.0f);  // stage 3: computed with effort 0
+  CHECK(rig.out.actuator.drive.us == 1500.0f);
+  CHECK((rig.out.status.faults & mitt::core::kFaultEncoder) != 0);
+  rig.estop_high = false;
+  rig.Tick();
+  CHECK(!rig.out.actuator.gate_pin_high());
+}
+
+// The same bench case with the sensor required (the default): no arm, the gate stays LOW.
+void test_used_steering_sensor_without_a_reading_never_raises_the_gate() {
+  LogicRig rig;
+  rig.Boot(std::nullopt, /*pin20_high=*/false);
+  rig.angle = NoMagnet(kC0);
+  rig.Run(300);
+  CHECK(Release(rig));
+  FlipToManual(rig);
+  CHECK(rig.state() == SupervisorState::kEstopNeutral);
+  CHECK(!rig.out.actuator.gate_pin_high());
+}
+
 void test_z1_survives_arm_requests_and_neutral_and_clears_only_by_a_long_cycle() {
   LogicRig rig;
   rig.Boot(kC0, /*pin20_high=*/true);  // released at boot: Z1
@@ -433,8 +519,12 @@ int main() {
   RUN_TEST(test_faults_show_the_angle_and_rc_loss_in_every_state);
   RUN_TEST(test_session_never_connected_allows_arm);
   RUN_TEST(test_session_lost_stops_and_blocks_arm_until_it_reconnects);
+  RUN_TEST(test_unused_steering_sensor_arms_and_runs_without_angle_ok);
+  RUN_TEST(test_unused_steering_sensor_keeps_every_other_arm_condition);
   RUN_TEST(test_last_tick_gate_does_not_change_stage_3_decisions);
   RUN_TEST(test_reference_latch_survives_arm_requests_neutral_and_a_long_estop_cycle);
+  RUN_TEST(test_unused_steering_sensor_raises_the_gate_without_c0_or_a_reading);
+  RUN_TEST(test_used_steering_sensor_without_a_reading_never_raises_the_gate);
   RUN_TEST(test_z1_survives_arm_requests_and_neutral_and_clears_only_by_a_long_cycle);
   return TestSummary("test_supervisor");
 }

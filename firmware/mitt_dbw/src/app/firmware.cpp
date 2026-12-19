@@ -25,6 +25,7 @@ core::VehicleParams Vehicle() {
   v.raw_right = config::kSteerRawRight;
   v.meters_per_tick = config::kMetersPerTick;
   v.drive_ticks_sign = config::kDriveTicksSign;
+  v.steer_sensor_used = config::kSteerSensorUsed;
   return v;
 }
 

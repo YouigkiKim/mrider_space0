@@ -72,6 +72,7 @@ struct VehicleParams {
   uint16_t raw_right = 0;        // c_R: AS5600 raw value at full right lock
   float meters_per_tick = 0.0f;  // drive encoder, per x4 count (04 §7)
   int8_t drive_ticks_sign = 1;   // +1 or -1 (04 §7)
+  bool steer_sensor_used = true;  // false: the arm and the stops ignore angle_ok (Supervisor)
 };
 
 }  // namespace mitt::core

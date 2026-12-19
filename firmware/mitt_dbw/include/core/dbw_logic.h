@@ -48,7 +48,8 @@ class DbwLogic {
   explicit DbwLogic(const VehicleParams& vehicle)
       : vehicle_(vehicle),
         wheel_(vehicle.meters_per_tick, vehicle.drive_ticks_sign),
-        zero_gate_(vehicle) {}
+        zero_gate_(vehicle),
+        sup_(vehicle.steer_sensor_used) {}
 
   // Boot steps 5-6 (04 §2): the stored c0 -> geometry (no c0 = "not calibrated", angle_ok
   // false), and the E-stop sense as read at boot (HIGH = hold-off with Z1). The Supervisor starts
