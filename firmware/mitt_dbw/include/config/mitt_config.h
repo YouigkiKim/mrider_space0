@@ -324,7 +324,10 @@ constexpr float kDriveEffortMaxDefault = 0.30f;  // [TUNE] team default drive_ef
 // open-loop test sets it (walking speed at full effort, drive stall current < 30 A per channel,
 // 06-bench-test.md Stage 4, MS16); the start value is a separate commit made at the bench, after
 // the steering loop's (06 §8: stage 4 before stage 5, checked in src/app/firmware.cpp).
-constexpr float kDriveEffortCeiling = 0.0f;  // [MEASURE] §7, MS16
+// Start value 2026-12-20, vehicle 2, wheels off the floor: above u_noresp 0.15, under
+// drive_effort_max 0.30. drive_ticks grew pushing the car forward by hand (+108 over 1.92 m =
+// 3 wheel revolutions x 36, 2026-12-20). MS16 (stall current, top speed) not measured yet.
+constexpr float kDriveEffortCeiling = 0.25f;  // [MEASURE] §7, MS16
 
 static_assert(kDriveEffortCeiling >= 0.0f && kDriveEffortCeiling <= 1.0f,
               "an effort ceiling is a fraction of the full pulse swing");
