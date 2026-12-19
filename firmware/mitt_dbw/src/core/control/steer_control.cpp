@@ -34,8 +34,9 @@ constexpr uint64_t Us(uint32_t ms) { return uint64_t{ms} * 1000u; }
 
 bool SteerControl::Enabled(const SteerGains& g, bool sensor_used) {
   return sensor_used && isfinite(g.kp) && isfinite(g.ki) && isfinite(g.kd) &&
-         isfinite(g.effort_max) && g.kp >= 0.0f && g.ki >= 0.0f && g.kd >= 0.0f &&
-         g.effort_max > 0.0f && g.effort_max <= 1.0f;
+         isfinite(g.effort_max) && isfinite(g.u_static) && g.kp >= 0.0f && g.ki >= 0.0f &&
+         g.kd >= 0.0f && g.effort_max > 0.0f && g.effort_max <= 1.0f && g.u_static >= 0.0f &&
+         g.u_static < g.effort_max;
 }
 
 SteerOut SteerControl::Update(SupervisorState state, const AngleOut& angle, const RcOut& rc,
@@ -113,13 +114,14 @@ SteerOut SteerControl::Update(SupervisorState state, const AngleOut& angle, cons
     s.in_deadband = true;
   }
 
-  // 6. PID (the integral frozen in the deadband).
+  // 6. Friction feed-forward + PID (the integral frozen in the deadband).
   const float effort_max = gains_.effort_max;
   float u = 0.0f;
   if (!s.in_deadband) {
+    const float ff = SignOf(e) * gains_.u_static;
     const float p = gains_.kp * e;
     const float d = -gains_.kd * rate;
-    const float unsat = p + s.integral + d;
+    const float unsat = ff + p + s.integral + d;
     // closedloop anti-windup: saturated in the direction e pushes.
     const bool saturated = fabsf(unsat) >= effort_max && SignOf(unsat) == SignOf(e);
     if (gains_.ki > 0.0f && !saturated && s.at_limit_a == 0 && s.at_limit_b == 0 && !s.stall) {
@@ -127,7 +129,7 @@ SteerOut SteerControl::Update(SupervisorState state, const AngleOut& angle, cons
                          config::kSteerIntegralMax);
     }
     if (gains_.ki <= 0.0f) s.integral = 0.0f;
-    u = Clamp(p + s.integral + d, -effort_max, effort_max);
+    u = Clamp(ff + p + s.integral + d, -effort_max, effort_max);
   }
 
   // 7. LIM (b): no outward effort at or past LIM (overshoot, an outside force).

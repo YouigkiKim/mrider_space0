@@ -9,6 +9,8 @@
 //     the target limits, CENTERING 0, the 1 rad/s rate limit
 //   - the deadband with hysteresis, D on the measured rate, the integral clamp and freeze, the
 //     10 deg step of dbw.md §12
+//   - the friction feed-forward sign(e) x u_static: outside the deadband only, its limits in
+//     Enabled(), and a small step that P alone stalls short of on a high-friction motor
 //   - FAULT_AT_LIMIT (a) and (b), LIM, the stall rule with elastic return, its release events
 //   - runaway (1) with reversed wiring, hand pushes, a sign change of u; runaway (2) after 300 ms
 //   - the CENTERING reports; the default gains under the ceilings
@@ -363,6 +365,65 @@ void test_10_deg_step_rise_400_ms_overshoot_15_percent_steady_1_deg() {
     CHECK(peak_over <= 0.15f);
     CHECK(steady_max <= 1.0f);
     CHECK(!rig.out.report.runaway && !rig.out.report.stall);
+  }
+}
+
+void test_friction_feed_forward_adds_sign_e_times_u_static_outside_the_deadband() {
+  SteerGains g = Gains(3.0f, 0.0f, 0.0f, 0.35f);
+  g.u_static = 0.12f;
+  SteerRig rig(g);
+  rig.motor_on = false;
+  rig.rc.steer = 0.0f;  // target 0: e = -theta
+  CHECK(rig.Step().effort == 0.0f);
+  struct Row {
+    float theta_deg;
+    bool effort;
+  };
+  // The deadband rows of the P-only test: the feed-forward follows the same in/out pattern.
+  const Row rows[] = {{-0.6f, false}, {-0.8f, true}, {-0.6f, true}, {-0.5f, false},
+                      {0.8f, true},   {0.6f, true},  {0.5f, false}};
+  for (const Row& r : rows) {
+    rig.motor.Set(r.theta_deg);
+    const SteerOut o = rig.Step();
+    CHECK((o.effort != 0.0f) == r.effort);
+    if (r.effort) {
+      const float sign = r.theta_deg < 0.0f ? 1.0f : -1.0f;
+      CHECK(Near(o.effort, sign * 0.12f + 3.0f * (-r.theta_deg) * kDeg, 1e-5f));
+    }
+  }
+}
+
+void test_friction_feed_forward_outside_its_range_disables_the_loop() {
+  SteerGains g = Gains(4.0f, 0.0f, 0.15f, 0.30f);
+  g.u_static = 0.12f;
+  CHECK(SteerControl::Enabled(g, true));
+  g.u_static = -0.01f;
+  CHECK(!SteerControl::Enabled(g, true));
+  g.u_static = 0.30f;  // no room left for P and D under effort_max
+  CHECK(!SteerControl::Enabled(g, true));
+  g.u_static = std::numeric_limits<float>::quiet_NaN();
+  CHECK(!SteerControl::Enabled(g, true));
+}
+
+void test_friction_feed_forward_reaches_a_small_step_p_and_d_alone_stall_short_of() {
+  // A motor that needs 0.12 to move (vehicle 2: 0.12-0.15 to start) and the tuned kp 4, kd 0.15:
+  // without the feed-forward kp e falls under 0.12 at 1.7 deg of error, so a 2 deg step barely
+  // moves; with u_static 0.12 it ends inside the deadband (0.5 deg, 0.75 with the hysteresis).
+  for (const float u_static : {0.0f, 0.12f}) {
+    SteerGains g = Gains(4.0f, 0.0f, 0.15f, 0.30f);
+    g.u_static = u_static;
+    SteerRig rig(g);
+    rig.motor.deadband = 0.12f;
+    rig.state = SupervisorState::kAutonomous;
+    rig.Run(300);
+    for (const float to : {2.0f, -2.0f}) {  // 0 -> +2 -> -2
+      rig.command_deg = to;
+      rig.Run(1500);
+      const float err = fabsf(rig.motor.deg - to);
+      printf("    u_static %.2f, step to %+.0f deg: error %.2f deg\n", u_static, to, err);
+      CHECK(u_static > 0.0f ? err <= 0.75f : err > 1.0f);
+      CHECK(!rig.out.report.runaway && !rig.out.report.stall);
+    }
   }
 }
 
@@ -792,6 +853,7 @@ void test_default_gains_never_exceed_the_ceilings() {
   CHECK(g.kp == mitt::config::kSteerKpDefault);
   CHECK(g.ki == mitt::config::kSteerKiDefault);
   CHECK(g.kd == mitt::config::kSteerKdDefault);
+  CHECK(g.u_static == mitt::config::kSteerUStaticDefault);
   CHECK(g.effort_max <= mitt::config::kSteerEffortCeiling);
   CHECK(g.effort_max <= mitt::config::kSteerEffortMaxDefault);
   CHECK(g.effort_max ==
@@ -816,6 +878,9 @@ int main() {
   RUN_TEST(test_d_term_uses_the_measured_rate_not_the_setpoint);
   RUN_TEST(test_integral_is_clamped_to_0_2_and_frozen_while_saturated);
   RUN_TEST(test_10_deg_step_rise_400_ms_overshoot_15_percent_steady_1_deg);
+  RUN_TEST(test_friction_feed_forward_adds_sign_e_times_u_static_outside_the_deadband);
+  RUN_TEST(test_friction_feed_forward_outside_its_range_disables_the_loop);
+  RUN_TEST(test_friction_feed_forward_reaches_a_small_step_p_and_d_alone_stall_short_of);
   RUN_TEST(test_clipped_target_near_the_end_sets_at_limit_a_and_clears_with_hysteresis);
   RUN_TEST(test_lim_blocks_outward_effort_only_zeroes_the_integral_and_sets_at_limit_b);
   RUN_TEST(test_lim_on_and_a_off_in_the_same_tick_keeps_at_limit_on);

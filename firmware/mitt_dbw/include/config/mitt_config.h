@@ -233,10 +233,25 @@ constexpr float kRunawayPassDeg = 0.5f;           // [POLICY] first motion 0.5 d
 constexpr float kRunawayLatchDeg = 1.0f;          // [POLICY] first motion 1 deg against u: latch
 // Gain defaults (§6, §9.3). The parameter server that would change them at run time is deferred
 // (06 §8 stage 4), so these are the gains. A changed default is a commit, then the sweep again.
-constexpr float kSteerKpDefault = 1.0f;          // [TUNE] effort per rad: §6 bench gains "kp
-                                                 //   1.0/rad" (closedloop steer_loop_core.h Gains)
+// Tuned 2026-12-20, vehicle 2, wheels off the floor, bench tune_bench (firmware/bench, the same
+// law with gains set over USB serial). Friction ramps: the steering starts moving at effort
+// 0.12-0.13 left / 0.15 right and stops at 0.09-0.11 / 0.08, so P alone stalled short (kp 1: 7-8
+// deg; kp 8: up to 0.9 deg, overshoot 2 deg) or moved in jerks. Square waves +-1, +-2, +-5 deg
+// with these values: every step started within 0.2 s, final error <= 0.64 deg (inside the
+// deadband), overshoot <= 0.74 deg, swing at rest <= 0.22 deg. kp 3 stalled 0.6-0.8 deg short of
+// right-going targets; kp 8 with the feed-forward hunted (4.5 deg). On the floor, car standing
+// (same day): starts at 0.116-0.137 left / 0.148-0.167 right, stops at 0.054-0.059 / 0.076-0.091;
+// square waves +-2 and +-5 deg with these values: final error <= 0.5 deg, overshoot <= 1.0 deg.
+constexpr float kSteerKpDefault = 4.0f;          // [TUNE] effort per rad (§6 bench start "kp
+                                                 //   1.0/rad", closedloop steer_loop_core.h Gains)
 constexpr float kSteerKiDefault = 0.0f;          // [TUNE] 04-firmware.md §4.4 "Start with P only,
-constexpr float kSteerKdDefault = 0.0f;          // [TUNE]   add D, add I last"
+                                                 //   add D, add I last": I not needed, the error
+                                                 //   already ends inside the deadband
+constexpr float kSteerKdDefault = 0.15f;         // [TUNE] effort per rad/s of the measured rate:
+                                                 //   overshoot 1-2 deg -> <= 0.74 deg
+constexpr float kSteerUStaticDefault = 0.12f;    // [MEASURE] friction feed-forward sign(e) x this
+                                                 //   (ramps above; 0.10 left a 2 deg step stuck
+                                                 //   0.8 s to the right); < effort_max
 constexpr float kSteerEffortMaxDefault = 0.30f;  // [TUNE] §6 bench gains "effort_max 0.30"; the
                                                  //   loop uses min(this, kSteerEffortCeiling)
 // |steer effort| ceiling (§6, §8.1): core::DefaultGains() takes min(kSteerEffortMaxDefault, this),
@@ -249,6 +264,9 @@ constexpr float kSteerEffortMaxDefault = 0.30f;  // [TUNE] §6 bench gains "effo
 // from bench pwm_effort_check_pot (ab65f3b) did not move the steering (pot raw change 0), so the
 // start is effort_max 0.30. The open-loop sign was not seen; the runaway check (kRunaway*) guards
 // the first motion. MS16 (stall current) not measured yet.
+// Correction (tune_bench, same day): that bench sketch left pins 2/3 at the core's reset pad, and
+// the MDDS30 did not follow it even at 0.30; with this firmware's pad (kPwmPadDse) the steering
+// starts at 0.12-0.15. So the 0.05-0.15 result above says nothing about the motor.
 constexpr float kSteerEffortCeiling = 0.30f;  // [MEASURE] §6, MS16
 
 static_assert(kSteerEffortCeiling >= 0.0f && kSteerEffortCeiling <= 1.0f,
@@ -262,6 +280,8 @@ static_assert(kSteerStallInwardEffort <= kSteerEffortMaxDefault,
               "the inward effort during a stall must not exceed effort_max");
 static_assert(kSteerKpDefault >= 0.0f && kSteerKiDefault >= 0.0f && kSteerKdDefault >= 0.0f,
               "negative gains are refused (§6)");
+static_assert(kSteerUStaticDefault >= 0.0f && kSteerUStaticDefault < kSteerEffortMaxDefault,
+              "the friction feed-forward must leave room for P and D under effort_max");
 
 // ---- 04 §7 drive (DriveControl, WheelSpeed) --------------------------------------------------
 constexpr float kDriveVmaxRc = 1.0f;             // [POLICY] m/s at full CH2, <= walking speed
@@ -305,16 +325,27 @@ constexpr float kDriveAccelMax = 0.5f;          // [TUNE] team default a_max, |d
                                                 //   accel limit 0.5)
 constexpr uint32_t kDriveStopTimeoutMs = 3000;  // [POLICY] T_stop ~ v_max / a_max + 1 s (§7)
 // Drive gain defaults (§7, §9.3). The parameter server that would change them is deferred (06 §8
-// stage 4), so these are the gains. kff and u_static are placeholders until MS7 measures them.
-constexpr float kDriveKffDefault = 0.5f;       // [MEASURE] effort per m/s; placeholder: 2.0 m/s at
-                                               //   full effort (mrider-wip kSpeedAtFullEffort)
-constexpr float kDriveUStaticDefault = 0.10f;  // [MEASURE] u_static: effort that breaks static
-                                               //   friction (MS7, MS23); placeholder
+// stage 4), so these are the gains. Measured 2026-12-20, vehicle 2, bench tune_bench (the same
+// speed law with gains set over USB serial):
+// - wheels off the floor: ramps start the wheel at 0.080 forward / 0.065 reverse, it stops at
+//   0.05 / 0.03; steady effort 0.131 at 0.2 m/s, 0.223 at 0.4 m/s.
+// - on the floor (MS7/MS23 conditions, short runs): ramps start the car at 0.088 / 0.070, it stops
+//   at 0.048-0.052 / 0.031-0.035. Speed steps with kff 0.5, kp_v 0.2, ki_v 0.2 ran 30-40 % fast
+//   (0.26-0.28 m/s for 0.2: the FF 0.16 above the ~0.12 needed, the PI too weak to pull it back in
+//   3 s). kff 0.3, kp_v 0.3, ki_v 1.0 tracked (0.2 -> 0.203/0.203 m/s forward/reverse) but jerked:
+//   the effort swung +-0.03 (jumps of 0.05 in 20 ms) on the speed's 0.089 m/s steps and the car
+//   all but stopped between surges. kff 0.3, kp_v 0.1, ki_v 0.5 (these values): effort swing
+//   0.013-0.018, smooth to the eye; 0.2 -> 0.236/0.196, 0.1 -> 0.107/0.106 m/s (late half). At
+//   0.3 m/s forward the effort reaches the 0.25 ceiling. The I term stayed under 0.06 (cap 0.10).
+constexpr float kDriveKffDefault = 0.3f;       // [MEASURE] effort per m/s (floor runs above)
+constexpr float kDriveUStaticDefault = 0.06f;  // [MEASURE] u_static: between the stop values
+                                               //   0.03-0.05 and the start 0.065-0.088
 // kp_v and ki_v: 04, 05 and 06 give no value, only §7 "첫 시험은 바퀴를 띄우고 작은 값으로".
-// Team defaults, small next to FF: over the whole 1.0 m/s range P adds at most 0.2, and the I
-// term is capped at kDriveIntegralMax 0.10.
-constexpr float kDriveKpDefault = 0.2f;  // [TUNE] team default kp_v, effort per m/s of error
-constexpr float kDriveKiDefault = 0.2f;  // [TUNE] team default ki_v, effort per m of error
+// Tuned on the floor (above). The speed reads in steps of one tick per 200 ms (0.089 m/s), 100 ms
+// late, so the FF does the work and the feedback stays gentle: kp_v x one step = 0.009 effort.
+// The I term (capped at kDriveIntegralMax 0.10) removes the rest.
+constexpr float kDriveKpDefault = 0.1f;  // [TUNE] kp_v, effort per m/s of error
+constexpr float kDriveKiDefault = 0.5f;  // [TUNE] ki_v, effort per m of error
 constexpr float kDriveEffortMaxDefault = 0.30f;  // [TUNE] team default drive_effort_max (the
                                                  //   mrider-wip cap 0.30); the loop uses
                                                  //   min(this, kDriveEffortCeiling)

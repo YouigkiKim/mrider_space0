@@ -22,11 +22,14 @@ namespace mitt::core {
 
 // Position loop gains (04 §6). Units: kp effort per rad, ki effort per rad*s, kd effort per rad/s
 // of the MEASURED rate; effort_max a fraction of the full pulse swing (1.0 = 500 us).
+// u_static: friction feed-forward, sign(e) x u_static added outside the deadband (effort; 0 = off,
+// below effort_max). The team's addition to 04 §6, like the drive loop's u_static (04 §7).
 struct SteerGains {
   float kp = 0.0f;
   float ki = 0.0f;
   float kd = 0.0f;
   float effort_max = 0.0f;
+  float u_static = 0.0f;
 };
 
 // Speed loop gains (04 §7): u = kff v_ref + sign(v_ref) u_static + kp_v e + ki_v int e dt.
@@ -51,6 +54,7 @@ constexpr Gains DefaultGains() {
   g.steer.kp = config::kSteerKpDefault;
   g.steer.ki = config::kSteerKiDefault;
   g.steer.kd = config::kSteerKdDefault;
+  g.steer.u_static = config::kSteerUStaticDefault;
   g.steer.effort_max = config::kSteerEffortMaxDefault < config::kSteerEffortCeiling
                            ? config::kSteerEffortMaxDefault
                            : config::kSteerEffortCeiling;

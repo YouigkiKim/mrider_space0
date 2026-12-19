@@ -20,9 +20,11 @@
 //      when it is not clipped on that side any more or theta is more than 1.5 deg inside it.
 //   4. setpoint = target rate-limited to 1 rad/s (R1); e = setpoint - theta.
 //   5. deadband: |e| <= 0.5 deg -> u = 0 and the integral frozen; control again above 0.75 deg.
-//   6. PID: P = kp e, D = -kd x the MEASURED rate (20 Hz low-pass), I = ki int e dt clamped to
-//      +-0.2, frozen while saturated (closedloop rule), at a limit or in a stall; u clamped to
-//      +-effort_max.
+//   6. friction feed-forward + PID: FF = sign(e) x u_static (the team's addition: the steering
+//      starts at 0.12-0.15 and stops at 0.08-0.11 on vehicle 2, so P alone stalls short or moves
+//      in jerks), P = kp e, D = -kd x the MEASURED rate (20 Hz low-pass), I = ki int e dt clamped
+//      to +-0.2, frozen while saturated (closedloop rule, FF included), at a limit or in a stall;
+//      u clamped to +-effort_max.
 //   7. LIM (b): theta at or past LIM (end - 1 deg) and u outward -> u = 0, integral 0,
 //      FAULT_AT_LIMIT; off when theta is more than 0.5 deg inside LIM. (a) going off and (b)
 //      coming on in the same tick leave the bit on.
@@ -81,8 +83,9 @@ class SteerControl {
   SteerControl(const SteerGains& gains, bool sensor_used)
       : gains_(gains), enabled_(Enabled(gains, sensor_used)) {}
 
-  // The loop can run at all: a used steering sensor, finite gains, kp, ki, kd >= 0 and
-  // 0 < effort_max <= 1. The shipped config (sensor unused, ceiling 0) gives false.
+  // The loop can run at all: a used steering sensor, finite gains, kp, ki, kd >= 0,
+  // 0 < effort_max <= 1 and 0 <= u_static < effort_max. The shipped config (sensor unused,
+  // ceiling 0) gives false.
   static bool Enabled(const SteerGains& gains, bool sensor_used);
   bool enabled() const { return enabled_; }
 
