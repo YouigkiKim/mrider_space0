@@ -16,6 +16,8 @@ ros2 launch mitt_joy_direct joy_direct.launch.py speed_fwd_max:=0.0 speed_rev_ma
 ```
 
 - agent는 따로 띄운다(시리얼 포트는 한 번에 한 프로그램).
+- **실차 스택(`mitt_bringup real_stack.launch.py`, `real.launch.py`)과 함께 띄우지 않는다.** 그 스택의 `mitt_hardware`도 `/mitt/dbw/command`를
+  발행하므로 명령이 섞이고, 플러그인은 다른 발행자를 보면 발행을 멈춘다.
 - 로그 0.5 s마다: 보내는 명령 | 펌웨어 모드·고장 | 측정 조향각(setpoint) | 바퀴 속도.
 
 ## 스틱 배치 (F710 뒷면 스위치 D, 2026-12-20 실측)
