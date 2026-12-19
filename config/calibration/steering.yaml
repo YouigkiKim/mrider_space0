@@ -1,0 +1,38 @@
+# Steering zero and scale, vehicle 2 (docs/design/calibration.md §1, §7).
+#
+# RECORD ONLY. The firmware applies theta = k (raw - c0) before publishing
+# DbwStatus.steering_angle (calibration.md §1.2); c_L, c_R and k are compiled into
+# firmware/mitt_dbw/include/config/vehicle_config.h, c0 is saved on the Teensy by the zero
+# service. Nothing on the laptop reads this file: mitt_hardware passes the commanded angle
+# through and the firmware enforces the target limits (FAULT_AT_LIMIT).
+#
+# Values of the 2026-12-20 re-measurement (left and right lock, then the zero service). The same
+# c_L, c_R and k are in vehicle_config.h on firmware/steer-pot 8e76e33. When they change, update
+# vehicle_config.h and this file together and write the new firmware commit below.
+
+vehicle: 2
+date: "2026-12-20"
+operator: "team 2"
+vehicle_serial: "vehicle 2"
+firmware_commit: "8e76e33"   # firmware/steer-pot; measured on the e717ee4 build, same source as firmware/imu 2161fa7
+software_commit: null
+
+sensor: "pot, front-right kingpin, pin 18 (A4)"   # [POLICY] 2026-12-19, replaces the AS5600
+angle_reported: "front right road wheel, rad, + left"
+
+c0: 3503                    # zero service, 2026-12-20, wheels set straight by hand
+c_left: 3719                # raw at full left lock, median held still, 2026-12-20
+c_right: 3230               # raw at full right lock, median held still, 2026-12-20
+k_deg_per_count: 0.07358    # (theta_left - theta_right) / (c_left - c_right) = 35.98 / 489
+
+# PLACEHOLDER end angles of the front right wheel (lines along the wheel and trigonometry,
+# 2026-11-28, vehicle2.yaml), not an angle gauge. TODO [MEASURE] calibration.md §1.2.
+theta_left_deg: 15.52
+theta_right_deg: -20.46
+
+# With c0 = 3503: k (c - c0) at each lock, and the firmware target limits 1.5 deg inside them.
+# (With c0 = 3508 they would be +14.02 / -18.96.)
+end_deg_at_c0: [15.893, -20.087]
+target_limit_deg: [14.39, -18.59]
+
+residual_max_deg: null      # calibration.md §1.4 verification, not done

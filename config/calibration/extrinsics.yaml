@@ -1,0 +1,16 @@
+# Sensor extrinsics, vehicle 2 (docs/design/calibration.md §4, §7).
+#
+# RECORD ONLY. The values in use are the URDF joints (mitt_description/urdf/mitt_sensors.xacro),
+# which calibration.md §4.4 allows ("or the URDF <joint> origins"). This file records how far
+# they have been checked.
+
+vehicle: 2
+date: "2026-12-20"
+operator: "team 2"
+vehicle_serial: "vehicle 2"
+firmware_commit: "2161fa7"   # firmware/imu (before the 2026-12-20 branch restructure: e717ee4, same source tree)
+software_commit: null
+
+laser_joint: {source: "URDF estimate", measured: false, refined: false}   # §4.2, §4.3
+imu_joint: {source: "URDF estimate", measured: false}                     # §5 step 4
+camera_joint: {source: "URDF estimate", measured: false, refined: false}  # §4.4

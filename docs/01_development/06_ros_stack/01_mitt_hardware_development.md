@@ -1,0 +1,276 @@
+# 실차 ROS 2 스택 (mitt_hardware, 실차 launch, 보정 파일) — 개발 기록
+
+## 현재 상태 (2026-12-20, 브랜치 `ros/real-car`, 커밋 전)
+
+- **노트북 쪽 빠진 부품을 채웠다.** 원본 설계(ADR-SW4, `docs/design/software.md` §7)는 시뮬레이터와 실차가 같은 스택을 쓰고
+  ros2_control 하드웨어 플러그인만 바꾼다. 실차 플러그인 `mitt_hardware/MittSystem`은 xacro(`sim:=false`)에 이름만 있고
+  없었다. 그래서 `real.launch.py`(2026-11-16 작성, 실행한 적 없음)가 시작을 거절했다.
+- 이번에 만든 것:
+  - `ros2_ws/src/mitt_hardware`: 플러그인. `/mitt/dbw/status` → joint 상태, joint 명령 → `/mitt/dbw/command`
+  - `ros2_ws/src/mitt_bringup/launch/real_stack.launch.py`: 차량 + 조이스틱 + EKF(+ SLAM/AMCL, Nav2, RViz)를 한 명령으로
+  - `config/calibration/*.yaml`: 노트북 보정 파일 5개. 실행 중에 읽는 것은 `odom.yaml`의 `meters_per_tick` 하나
+- 바꾼 교수님 파일은 세 개이고 모두 최소로 고쳤다(아래 "원본과 다른 점").
+- **검증:** 빌드 경고 0, gtest 40개 통과(설치된 컨트롤러 라이브러리 왕복, 실제 xacro 포함), 플러그인 pluginlib 로드,
+  가짜 Teensy와 생명주기 시험, launch 건식 평가 20개. **차에서는 아직 실행하지 않았다.** [검증](../../03_validation/06_ros_stack/01_mitt_hardware.md)
+- **실차 셸에서는 `ROS_LOCALHOST_ONLY=0`이 필요하다.** `real.launch.py`가 1이면 거절한다(아래 "원본과 다른 점").
+- **지금은 플러그인 명령이 차를 움직이지 않는다.** 펌웨어가 아직 `/mitt/dbw/command`를 구독하지 않기 때문이다(단계 ⑤,
+  `kCmdFresh=false`, effort 상한 0). 상태 쪽(조향각·속도·틱 → joint 상태 → 오도메트리 → EKF)은 지금 펌웨어로 바로 쓸 수 있다.
+- 사용법: [가이드](../../02_guide/06_ros_stack/01_real_car_bringup_guide.md)
+
+## 구조
+
+```
+Teensy ──/mitt/dbw/status (best-effort, ~208 Hz)──▶ MittSystem.read()  ──▶ joint 상태 ──▶ ackermann_steering_controller
+       ◀─/mitt/dbw/command (best-effort, 100 Hz)── MittSystem.write() ◀── joint 명령 ◀──┘        │ odometry
+       ──/imu/data (~125 Hz)──────────────────────────────────────────────────────────▶ EKF ◀──┘
+```
+
+| 파일 | 역할 |
+|---|---|
+| `include/mitt_hardware/dbw_mapping.hpp` | 계산 전부. ROS·Arduino 의존 없음(펌웨어의 "판단 코드"와 같은 분리). `StatusTracker`, `TickOdometer`, `joint_states()`, `CommandMapper` |
+| `include/mitt_hardware/mitt_system.hpp`, `src/mitt_system.cpp` | 플러그인. 자기 노드와 executor 스레드, 생명주기, 로그 |
+| `mitt_hardware.xml` | pluginlib 등록 (`mitt_hardware/MittSystem`, base `hardware_interface::SystemInterface`) |
+| `test/test_dbw_mapping.cpp` | 계산 25개. 컨트롤러 2.54.1의 식을 테스트 안에 다시 써서 왕복을 본다. 래치(stale, 모드), 지름길 변환 |
+| `test/test_controller_roundtrip.cpp` | 3개. **설치된** `libsteering_controllers_library`의 `SteeringOdometry`로 상태 → φ 추정, twist → joint 명령 → `DbwCommand` 왕복. apt로 컨트롤러가 바뀌면 여기서 깨진다 |
+| `test/test_urdf_from_xacro.cpp` | 2개. 실제 `mitt.urdf.xacro`(`sim:=false vehicle:=2`)를 펼쳐 `hardware_interface`의 파서로 읽고 `on_init`. 손으로 옮긴 interface 표가 아니라 xacro 자체를 본다 |
+| `test/test_mitt_system_interfaces.cpp` | `on_init` 6개. interface가 하나라도 다르면, 파라미터가 빠지거나 틀리면 거절하는지 |
+| `test/test_mitt_system_loop.cpp` | 생명주기 3개. 같은 프로세스의 가짜 Teensy(전용 토픽, 도메인 77)와 configure → activate → read/write → deactivate, 모드 래치, 명령 발행자 둘 |
+| `test/test_plugin_load.cpp` | pluginlib가 `ros2_control_node`와 같은 방법으로 클래스를 찾는지 |
+
+### 고정한 버전 (이 PC, apt, 2026-12-20)
+
+| 패키지 | 버전 | 왜 중요한가 |
+|---|---|---|
+| `ros-humble-hardware-interface`, `ros2-control` | 2.54.4 | INACTIVE에서도 `read()`/`write()`를 부른다. `read()`가 ERROR면 컴포넌트가 빠진다(아래) |
+| `ros-humble-ackermann-steering-controller` | 2.54.1 | joint 명령·오도메트리 식. 바뀌면 `test_dbw_mapping`이 먼저 깨지게 했다 |
+| `ros-humble-pluginlib` | 5.1.0 | |
+
+## 결정과 이유
+
+### 상태: 측정한 오른쪽 각도와, 왼쪽은 Ackermann 짝
+
+- `DbwStatus.steering_angle`은 **앞 오른쪽 바퀴** 각도다(V2: 오른쪽 킹핀의 pot, `firmware/mitt_dbw/include/config/vehicle_config.h`).
+- 왼쪽 joint에는 같은 값이 아니라 짝 각도 `δL = atan2(L·tanδR, L − w·tanδR)`를 낸다.
+  - 컨트롤러(2.54.1 `steering_odometry.cpp`)는 두 바퀴 각도를 각각 자전거 각 φ로 되돌려 평균을 낸다.
+    짝 각도를 넣으면 두 값이 정확히 같아진다.
+  - 같은 값을 넣으면 곡률이 좌회전에서 약 10 % 작게, 우회전에서 16–18 % 크게 나온다.
+    예: δR = +15.52°이면 짝 δL = 19.79°, φ = 17.41°. 같은 값이면 φ = 15.70°.
+- L, w, r은 컨트롤러 yaml을 만드는 것과 **같은** `vehicle2.yaml` 오버레이에서 xacro로 받는다(0.535, 0.44, 0.102).
+  플러그인과 컨트롤러의 기하가 다르면 위 역산이 틀어지기 때문이다.
+- 앞바퀴 회전 joint는 뒷바퀴와 같은 값을 낸다. xacro HONESTY NOTE대로 TF용 추정값이다.
+
+### 뒷바퀴 위치는 `drive_ticks` 누적
+
+- 컨트롤러가 `position_feedback: true`라서 뒷바퀴 **위치** 차분으로 속도를 구한다. 이전 위치를 0으로 시작하므로
+  플러그인 위치도 첫 activate에서 0으로 시작한다.
+- `θ = Σ Δticks · meters_per_tick / r`. Δticks는 uint32를 거쳐 계산해 int32 랩어라운드에도 맞다.
+  best-effort 샘플을 잃어도 누적 틱이라 위치는 틀리지 않는다.
+- 다음 경우에는 더하지 않고 기준점만 다시 잡는다(WARN): 수신 간격 > 0.25 s, `|Δ| > ceil(3 m/s · dt / mpt) + 2`(Teensy 재부팅 등).
+  - WARN은 2 s에 한 번으로 묶고 누적 횟수를 함께 찍는다. `meters_per_tick`이 자리표시값이라 실제가 3배 넘게 작거나 엔코더가 튀면
+    매 샘플이 "점프"로 버려져 오도메트리가 조용히 멈추고, 묶지 않으면 100줄/s가 쏟아진다. 횟수가 계속 늘면 그 신호다.
+- 속도 상태는 `wheel_speed / r`. stale이거나 유한하지 않으면 0.
+
+### 명령: 오른쪽 각도를 그대로, 속도는 twist 그대로
+
+- 컨트롤러가 `front_right_steer_joint`에 주는 값은 오른쪽 바퀴가 가져야 할 각도이고, 펌웨어 `steering_angle`도 오른쪽 바퀴다.
+  그래서 변환 없이 넘긴다. 왼쪽 명령은 보내지 않고, 오른쪽의 짝과 1e-3 rad 넘게 다르면 ERROR를 한 번 낸다
+  (컨트롤러가 다른 `vehicle:=`로 떴을 때 드러난다).
+- **예외 하나, 컨트롤러의 지름길:** 측정 자전거각 |φ_IK| < 1e-6이면 컨트롤러 2.54.1은 Ackermann 식을 건너뛰고
+  `steering_commands = {φ, φ}`, 즉 **자전거각**을 두 joint에 낸다(`steering_odometry.cpp` `get_commands()` ACKERMANN 분기).
+  pot는 c0에서 정확히 0을 내므로 직진에서 꺾기 시작할 때마다 몇 주기 동안 이 값이 나온다. 그대로 넘기면 α_R 대신 φ가
+  목표가 되어 φ = 0.3 rad에서 약 1.84° 더 꺾인다.
+  - 정상 분기에서 α_R = α_L인 경우는 φ = 0뿐이다. 그래서 **두 명령이 같고 0이 아니면** 지름길로 보고
+    `α_R = atan2(2L·sinφ, 2L·cosφ + w·sinφ)`(컨트롤러 자신의 식)로 바꾼다(`right_wheel_command()`).
+  - 지름길이 바뀌면 `test_controller_roundtrip`의 `ItsShortcutAtZeroIsStillThere`가 먼저 깨진다.
+- `speed = 0.5·(ω_rr + ω_rl)·r`. 컨트롤러 뒷바퀴 명령의 평균이 정확히 `v/r`이라 twist의 `linear.x`가 그대로 나온다.
+- 묶는 범위: 조향 ±0.3927 rad(`DbwCommand.msg` 계약, 펌웨어 `kSteerContractRad`), 속도 +1.0/−0.5 m/s(`kDriveVmaxFwd/Rev`, `[POLICY]`).
+  - 차량 목표 한계(c0 = 3503에서 +14.39°/−18.59°)로는 묶지 않는다. c0가 바뀔 때마다 노트북에 보정값을 한 벌 더 두게 되고,
+    펌웨어의 `FAULT_AT_LIMIT`가 가려진다. 한계 판단은 펌웨어 몫이다.
+- 명령이 NaN이면(컨트롤러가 activate·deactivate 때 쓴다) 조향은 **측정 각도를 따르고** 속도는 0이다.
+  AUTONOMOUS로 들어가는 순간 바퀴가 튀지 않게 하려는 것이다.
+
+### mode가 AUTONOMOUS가 아니면: 속도 0을 래치 `[POLICY]`
+
+- 문제(검토, 2026-12-20): 래치는 stale일 때만 걸렸다. LB와 스틱을 잡은 채, 또는 Nav2 goal이 살아 있는 채로 SwC를
+  MANUAL → AUTO로 올리면 그 순간의 명령으로 바로 출발한다. `mitt_joy_direct`는 "AUTONOMOUS에서 스틱이 가운데를 한 번 지난 뒤에만"
+  명령을 내므로 두 경로의 규칙도 달랐다.
+- 규칙(`CommandMapper::map(c, stale, mode, measured)`):
+  - mode ≠ AUTONOMOUS(ESTOP, MANUAL_RC, 모르는 값)이면 래치. 그동안 `{측정 각도, 0}`을 낸다. RC가 바퀴를 움직여도
+    AUTONOMOUS가 옛 명령이 아니라 지금 바퀴 위치에서 시작하게 하려는 것이다.
+  - 풀림: status가 신선하고, AUTONOMOUS이고, 컨트롤러가 움직임을 요구하지 않을 때(|v| < 0.01 m/s, **또는 명령 없음 NaN**).
+    AUTONOMOUS인데 래치 중이면 조향은 들어올 때의 측정 각도를 유지한다(측정값을 계속 따라가면 목표가 잡음을 따라 흘러간다).
+  - activate도 "들어가는 것"으로 보고 래치로 시작한다.
+- NaN을 "0"으로 치는 이유: 컨트롤러는 activate 뒤 첫 twist가 올 때까지 NaN을 쓴다. NaN이 래치를 풀지 못하면, 조용히 AUTO로
+  들어간 뒤 보낸 첫 Nav2 goal(스스로 0을 보내지 않는다)이 영영 묶인다. NaN인 순간은 아무도 움직임을 요구하지 않는 순간이다.
+- Nav2는 이 래치를 모른다. AUTO로 바꿀 때 살아 있던 goal은 진행 검사에서 실패하거나, 속도가 0을 지나면 이어서 달린다.
+  `safety.md` §2 2행의 "laptop halts Nav2"는 여전히 구현되지 않았다(알려진 문제).
+
+### 같은 토픽에 다른 명령 발행자가 있으면: 명령을 멈춘다
+
+- 문제(검토): 플러그인은 active인 동안 컨트롤러 입력이 없어도 `{측정각, 0}`을 100 Hz로 낸다. 조종기 직결 노드
+  `mitt_joy_direct`(브랜치 `ros/joy-direct`, 같은 토픽, 50 Hz)와 함께 띄우면, AUTONOMOUS에서 펌웨어가 받는 목표가
+  스틱 값과 0, 스틱 각과 측정각 사이를 번갈아 오간다. 펌웨어는 best-effort 명령을 중재하지 않는다.
+- 해결: 플러그인 노드의 executor 스레드에서 200 ms마다 `get_publishers_info_by_topic(/mitt/dbw/command)`를 보고, 자기 것 말고도
+  발행자가 있으면 ERROR(발행자 노드 이름 포함)를 내고 **명령 발행을 멈춘다.** 상태·오도메트리는 계속 낸다.
+  - activate할 때도 바로 한 번 확인한다. 그래프 조회는 제어 루프(`write()`)가 아니라 자기 스레드에서 한다.
+  - **한 번 멈추면 다시 activate할 때까지 멈춰 있다.** 상대가 사라졌다고 다시 명령하면, 상대를 끈 사람이 기대하는
+    "명령이 끊기면 펌웨어가 500 ms 뒤 ESTOP"이 플러그인의 `{측정각, 0}`에 가려진다. 복구는 launch를 다시 띄우는 것이다.
+  - 감지까지(그래프 전파 + 최대 200 ms) 두 명령이 섞일 수 있다. 그래서 가이드에 "함께 띄우지 말 것"을 함께 적었다.
+- 검토가 제안한 다른 방법 `publish_command` hardware param + launch 인자는 넣지 않았다. 결과(상태만 쓰는 플러그인)가 같고,
+  교수님 xacro에 인자를 하나 더 늘려야 한다.
+
+### status가 250 ms 끊기면(stale): 속도 0을 래치, ERROR는 돌려주지 않는다
+
+- 판정은 메시지 stamp가 아니라 **노트북 수신 시각**(steady clock)이다. micro-ROS 시간 동기는 아직 검증되지 않았다(`config/calibration/time_sync.yaml`).
+- `docs/design/safety.md` §2 2행("status stale > 250 ms → laptop halts")을 플러그인이 할 수 있는 만큼 한다:
+  - `read()`: 속도 상태 0, 위치는 유지, 오도메트리 갱신 안 함. 들어갈 때 ERROR, 나올 때 WARN 한 번.
+  - `write()`: 계속 100 Hz로 `{조향 = 끊기기 직전 명령, speed = 0}`.
+  - **래치:** status가 돌아와도 컨트롤러 명령이 |v| < 0.01 m/s가 될 때까지 0을 유지한다. 돌아온 순간 차가 혼자 다시 출발하지 않게 한다.
+    풀리는 주기부터는 컨트롤러를 그대로 따른다. twist가 0.5 s 끊기면 컨트롤러 `reference_timeout`이 0을 만들고,
+    teleop에서는 deadman을 놓으면 0이 오므로 저절로 풀린다.
+- **`return_type::ERROR`를 쓰지 않는 이유** (2.54.4 `system.cpp`, `resource_manager.cpp`, `controller_manager.cpp`에서 확인):
+  ERROR면 `on_error` → UNCONFIGURED가 되고 interface가 목록에서 빠진다. `ControllerManager::read`는 반환값을 무시해서
+  컨트롤러는 그대로인데 `write()`는 다시 불리지 않는다. 복구하려면 프로세스를 다시 띄워야 한다. USB가 잠깐 끊긴 것으로
+  복구 불가 상태가 되면 안 된다.
+- 링크가 정말 끊겼다면 명령도 가지 않으므로 펌웨어가 500 ms 뒤 ESTOP한다(그 단계에서). 플러그인의 몫은
+  **보이지 않는 데이터 위에서 움직임을 명령하지 않는 것**까지다. Nav2는 멈추지 않는다(알려진 문제).
+
+### FAULT_ENCODER와 NaN
+
+- `faults & FAULT_ENCODER`이거나 각도가 NaN인 샘플의 각도는 쓰지 않는다(`docs/build/04-firmware.md` §9.4 인터페이스 규칙).
+  마지막 정상 각도를 내고(없으면 0), WARN을 2 s 간격으로 낸다. 명령은 그대로 넘긴다(조향 정지는 펌웨어 몫).
+  - `[POLICY]` FAULT_ENCODER일 때 speed까지 0으로 묶을지는 팀이 정한다. 지금은 묶지 않는다.
+- `static_assert(DbwStatus::FAULT_ENCODER == kFaultEncoder)`로 메시지 상수와 헤더 상수를 묶었다.
+- 파라미터가 `nan`, `abc`, 0, 음수이면 `on_init`이 거절한다.
+
+### 생명주기와 스레드
+
+- `controller_manager`는 **생성자 안에서**(spin 전에) 하드웨어를 activate한다. 그래서 플러그인은 자기 노드와
+  자기 executor 스레드를 갖는다(`on_configure`). `on_activate`는 그 스레드로 들어오는 첫 status를 최대 10 s 기다린다.
+  - 오지 않으면 FATAL(agent·Teensy·`ROS_DOMAIN_ID`·`ROS_LOCALHOST_ONLY` 값과 힌트)과 ERROR → `ros2_control_node`가 죽고, `real.launch.py`의
+    `_only_if_it_worked`가 "mitt_hardware failing to activate"를 알려 준다.
+- 노드는 `use_global_arguments(false)`로 만든다. `ros2_control_node`에 준 remap·`__node`가 이 노드에 붙지 않는다.
+- QoS: status 구독은 `SensorDataQoS()`(best-effort). 펌웨어가 best-effort로만 발행하므로 reliable 구독은 연결되지 않는다.
+  명령 발행은 `KeepLast(1).best_effort()`. 그래서 `ros2 topic echo /mitt/dbw/command`에는 `--qos-reliability best_effort`가 필요하다.
+- `on_deactivate`는 `{측정 각도, 0}`을 한 번 보내고 멈춘다. Humble은 INACTIVE에서도 `write()`를 부르지만 플러그인은
+  아무것도 보내지 않는다. AUTONOMOUS라면 펌웨어 500 ms 규칙으로 ESTOP한다.
+
+### `real.launch.py`를 include하지 않고 부른다 (`real_stack.launch.py`)
+
+- `real.launch.py`는 "반쯤 뜬 차량보다 시작 거절"이 원칙이다. include하면 거절하는 동안 teleop·EKF가 옆에서 떴다가
+  꺼지면서 거절 이유를 로그로 덮는다. 그래서 그 파일의 `_bringup()`을 그대로 불러, 거절이면 그 결과만 돌려준다.
+- `nav2.launch.py`는 잘못된 차량·도메인·회전반경에서 예외를 던진다. 다른 프로세스보다 **먼저** 평가되도록 목록 맨 앞에 둔다.
+- EKF는 정확히 한 번만 뜬다: `slam.launch.py`나 `localization.launch.py`가 포함하거나, 둘 다 아니면 `ekf.launch.py`.
+  (odom → base_link 발행자가 둘이면 차가 떨린다. `ekf.launch.py` 머리말)
+- `camera:=` 기본값은 false다. 이 스택에서 카메라를 읽는 노드가 아직 없다.
+- **패드 인자를 그대로 넘긴다:** 처음에는 `use_sim_time`과 `joy_dev`만 넘겨서, 이 PC의 F710(D 모드, 조향 축 2)에서
+  `teleop.launch.py` 기본값(X 모드, 축 3) 때문에 오른쪽 스틱 앞뒤가 조향이 되었다(검토). 이제 `axis_linear`, `axis_angular`,
+  `enable_button`, `enable_turbo_button`, `scale_*`를 받아, **준 것만** 넘긴다. 기본값은 교수님 파일의 X 모드 그대로다.
+  - WSL 커널은 `CONFIG_INPUT_JOYDEV`와 `CONFIG_INPUT_JOYSTICK`이 꺼져 있다. `js0`가 생기지 않지만 joy 3.3.0은 SDL2(evdev)로 읽으므로 동작한다.
+    xpad가 없어 X 모드는 인식되지 않을 것이므로 이 PC에서는 D 모드 + `axis_angular:=2`가 맞다.
+- **`ekf:=false`:** 트윈과 실차 노드 비교(`launch_inventory compare`, Merge 3)는 `real.launch.py` + `teleop.launch.py`를 기록한다.
+  `real_stack`이 늘 EKF를 띄우면 `/ekf_filter_node`, `/odometry/filtered`가 `UNEXPECTED`가 된다. `ekf:=false`이면 그 둘만 뜬다.
+  odom → base_link가 없어지므로 slam·localization·nav2와 함께면 거절한다.
+
+## 원본과 다른 점 (교수님 파일 수정, 최소)
+
+| 파일 | 바꾼 것 | 이유 |
+|---|---|---|
+| `ros2_ws/src/mitt_description/urdf/mitt.urdf.xacro` | `<xacro:arg name="calibration_dir" default=""/>` 한 개 | 보정 파일 위치를 xacro로 넘길 길이 없었다 |
+| `ros2_ws/src/mitt_description/urdf/mitt_ros2_control.xacro` | `sim:=false` 블록에 `<param>` 13개, `calibration_dir` 없으면 `xacro.fatal` | 플러그인이 L, w, r, meters_per_tick을 받아야 한다. 거짓인 `xacro:unless` 안은 평가되지 않으므로 시뮬레이터 URDF는 설치 경로 문자열 말고는 같다(검증 문서) |
+| `ros2_ws/src/mitt_bringup/launch/real.launch.py` | `calibration_dir` 인자, 사전 검사 4번(`odom.yaml` 존재·차량 번호·양수 `meters_per_tick`), xacro에 `calibration_dir:=` | 보정 파일이 없는 채로 뜨면 플러그인 `on_init`에서야 죽는다. 기존 거절 방식에 맞춰 시작 전에 말한다 |
+| 같은 파일 | 사전 검사 5번: `ROS_LOCALHOST_ONLY=1`이면 거절 | 아래 |
+
+**`ROS_LOCALHOST_ONLY`: 원본은 1, 실차 셸은 0.**
+
+- 원본: `ros2_ws/setup_env.sh` §4a는 모든 셸(차량 셸 포함)에 `ROS_LOCALHOST_ONLY=1`을 둔다. `docs/design/software.md` §3.4는 트윈은 1로
+  섬을 만들고, 차량은 거기에 더해 차량별 도메인(10 + N)을 둔다고 한다.
+- 문제: micro-ROS agent는 이 변수를 읽지 않는다(`micro_ros_agent` 소스 `FastDDSEntities.cpp`는 Fast DDS 참가자를 기본 transport로 만든다).
+  1인 노트북의 rmw 노드는 loopback UDP로만 통신하므로 agent의 참가자를 보지 못한다. 2026-12-20 차량 2에서 팀이 "1이면 status가 안 보인다"를
+  확인했다(`mitt_joy_direct` README). 그대로면 `on_activate`가 10 s 기다린 뒤 FATAL → `ros2_control_node`가 죽는데,
+  원래 힌트는 agent·전원·도메인만 가리켰다. 가이드의 연기 시험은 양쪽 모두 rmw 노드라 이 문제를 잡지 못한다.
+- 결정: 실차 셸은 `setup_env.sh` 다음에 `export ROS_LOCALHOST_ONLY=0`. `real.launch.py`는 1이면 시작을 거절하고, FATAL도 값을 찍는다.
+  남는 격리는 차량별 도메인이다. §3.4는 바로 이 경우("localhost-only를 끈 경우")에도 격리가 남도록 도메인을 나눴다고 적고 있다.
+- 대안(미측정): agent에 `FASTRTPS_DEFAULT_PROFILES_FILE`로 127.0.0.1 전용 UDP transport 프로파일을 주면 1을 유지한 채 섬을 지킬 수 있을 것이다.
+  실차에서 확인한 뒤 바꾼다면 사전 검사 5번을 함께 고친다.
+
+- `calibration_dir`를 비우면 설치된 `mitt_bringup` share에서 위로 8단계까지 올라가며 `config/calibration/odom.yaml`을 찾는다
+  (`ros2_ws/install/mitt_bringup/share/mitt_bringup` → 저장소 루트). 다른 곳에 설치했다면 `calibration_dir:=`로 준다.
+- `mitt_msgs`, `mitt_controllers.yaml`, `twist_mux.yaml`, teleop/slam/localization/nav2/ekf launch는 바꾸지 않았다.
+- 노트북 보정 파일은 `docs/design/calibration.md` 머리말과 §7대로 저장소 루트 `config/calibration/`에 두었다.
+  `camera_front.yaml`은 카메라를 쓸 때 §3 절차로 만든다.
+
+## 개발 과정
+
+### 검토 반영 (2026-12-20)
+
+검토 결과 9개 중 8개를 코드·문서로 고쳤고 하나(CLAUDE.md)는 이 브랜치에서 뺐다.
+
+| # | 문제 | 처리 |
+|---|---|---|
+| 1 | `ROS_LOCALHOST_ONLY=1`이면 플러그인이 status를 못 받음 | 가이드 §3·검증 1.3에 `export ROS_LOCALHOST_ONLY=0`, `real.launch.py` 사전 검사 5번, FATAL에 값 표시 |
+| 2 | 플러그인과 `mitt_joy_direct`가 같은 토픽에 발행 | 다른 발행자가 보이면 명령 중단(다시 activate할 때까지), 가이드 CAUTION, 테스트 |
+| 3 | `real_stack` teleop 조향 축이 D 모드 패드와 안 맞음 | 패드 인자 전달, 가이드 D 모드·`axis_angular:=2`, `js0` 설명 정정 |
+| 4 | mode ≠ AUTONOMOUS일 때 속도 0 래치 없음 | `map()`에 mode, 래치·풀림 규칙, 테스트 3개 |
+| 5 | 컨트롤러 지름길 `{φ, φ}`가 오른쪽 바퀴각으로 나감 | `right_wheel_command()`로 α_R 변환, 테스트 |
+| 6 | 틱 기준점 WARN에 throttle 없음 | `RCLCPP_WARN_THROTTLE` 2 s + 누적 횟수 |
+| 7 | 테스트가 실제 xacro·컨트롤러를 보지 않음 | `test_urdf_from_xacro`, `test_controller_roundtrip`(설치된 `SteeringOdometry`) 추가. controller_manager까지 묶은 테스트는 넣지 않았다: 컨트롤러 계산은 같은 라이브러리로, interface 연결은 xacro 테스트와 이름 대조로 본다 |
+| 8 | 검증 1.3의 "USB를 뽑았다 꽂아" | agent를 Ctrl-C 후 재시작, 차를 세운 상태, 다시 arm |
+| 9 | Merge 3 비교에서 EKF가 UNEXPECTED, CLAUDE.md 충돌 | `ekf:=false` 인자. CLAUDE.md는 아래 |
+
+- **CLAUDE.md:** 메인 클론의 CLAUDE.md에 커밋하지 않은 수정(`04_simulation`, `05_hw_architecture` 폴더 트리·주제 줄)이 있다.
+  이 브랜치가 같은 파일을 바꾸면 병합 때 "local changes would be overwritten"으로 멈춘다. 그래서 이 브랜치에서는 CLAUDE.md를 원래대로 두고,
+  메인 클론의 CLAUDE.md를 커밋할 때 다음을 함께 넣는다.
+  - 주요 명령(ROS 2 워크스페이스): `# 실차 (차량 2): MITT_VEHICLE=2 source setup_env.sh && export ROS_LOCALHOST_ONLY=0 뒤`,
+    `ros2 launch mitt_bringup real_stack.launch.py vehicle:=2 axis_angular:=2`, `colcon test --packages-select mitt_hardware  # 차와 통신하지 않음 (도메인 77)`
+  - 아키텍처 ROS 2 패키지 목록: `hardware(실차 ros2_control 플러그인 mitt_hardware/MittSystem, 팀 추가 2026-12-20)`
+  - 폴더 트리 세 곳에 `06_ros_stack/`, 주제 폴더 설명에 `06_ros_stack`(노트북 실차 ROS 2 스택), 현재 문서 목록에 이 폴더의 세 문서
+
+### 참조 구현을 옮기며 고친 것
+
+scratch에서 만든 참조 구현(테스트 27개 통과)을 옮긴 뒤, 가짜 Teensy 생명주기 테스트를 더해서 세 가지를 고쳤다.
+
+1. **래치가 풀리는 주기에 조향이 한 주기 늦었다.**
+   - 문제: 컨트롤러가 0을 요구해 래치가 풀리는 주기에도 `{유지한 조향, 0}`을 냈다. 새 테스트가 −0.3 대신 0.2를 받았다.
+   - 해결: 풀리는 주기부터 컨트롤러 명령을 그대로 따른다(속도는 |v| < 0.01이므로 사실상 0). 계산 테스트에 그 경우를 더했다.
+2. **INACTIVE에서 `read()`가 틱을 적분했다.**
+   - 원인: Humble은 INACTIVE 컴포넌트에도 `read()`를 부른다(2.54.4 `system.cpp`).
+   - 해결: active일 때만 적분하고, 다시 activate할 때는 위치를 이어 간다(0으로 돌아가면 컨트롤러가 속도 스파이크를 본다).
+3. **FATAL 로그의 대기 시간이 `%.0f`라 0.5 s가 "0 s"로 찍혔다.** `%.1f`로 바꿨다.
+
+### 시험이 차에 닿지 않게
+
+- 생명주기 테스트는 실제 DDS로 통신한다. 토픽을 `/mitt_hardware_test_<pid>/…`로 하고, CMake에서 `ROS_DOMAIN_ID=77`,
+  `ROS_LOCALHOST_ONLY=1`로 돌린다. 차량 도메인(11–13, 98)의 셸에서 `colcon test`를 해도 차와 섞이지 않는다.
+- launch 확인은 `generate_launch_description()`과 `OpaqueFunction`만 평가하는 스크립트로 했다. 노드는 하나도 실행하지 않았다.
+
+## 다음 단계
+
+1. 차 없이 연기 시험: agent를 끄고 `real.launch.py vehicle:=2 agent:=false lidar:=false camera:=false`, 가짜 status를
+   best-effort로 발행해 activate, 컨트롤러 활성, stale 래치를 본다([가이드](../../02_guide/06_ros_stack/01_real_car_bringup_guide.md) §4).
+2. 실차에서 상태 쪽만: `real_stack.launch.py vehicle:=2` → `/ackermann_steering_controller/odometry`, `/odometry/filtered`, TF.
+3. 부호 확인(calibration.md §5): `drive_ticks` 부호, IMU 축 부호. 그 전에는 EKF 결과를 믿지 않는다.
+4. `meters_per_tick` rollout(§2.1) → `config/calibration/odom.yaml`만 고치고 launch를 다시 띄운다(빌드 불필요).
+5. 펌웨어 단계 ⑤(명령 구독, 500 ms ESTOP) 뒤 teleop으로 실제 구동.
+
+## 알려진 문제와 미결 항목
+
+| 항목 | 내용 | 상태 |
+|---|---|---|
+| 펌웨어 명령 구독 | 단계 ⑤ 전이라 명령은 차를 움직이지 않는다 | 펌웨어 단계 대기 |
+| 부호 | `drive_ticks`(`kDriveTicksSign=+1`), IMU 축(장착 roll 약 7°) 미검증 | calibration.md §5 |
+| `meters_per_tick` | 자리표시값 0.643/36 | §2.1 rollout |
+| 틱 양자화 | 0.5 m/s, 100 ms 창에서 컨트롤러 twist가 약 ±36 % 흔들린다. `velocity_rolling_window_size 10`과 EKF로 완화. 필요하면 `position_feedback: false`(컨트롤러 yaml, 교수님 파일) | 실차에서 확인 |
+| 회전량 | 실차가 모델보다 약 25 % 덜 돈다(측정 회전반경 2.15 m, 계산 1.707 m). 큰 조향에서 오도메트리 yaw rate가 높다. EKF가 IMU를 함께 쓴다 | 실차에서 확인 |
+| Nav2 정지 | stale이거나 mode≠AUTONOMOUS여도 플러그인은 Nav2를 취소하지 않는다. 속도 0 래치로 움직임만 막는다(진행 검사 20 s/0.5 m에 맡김). goal을 취소하는 노드를 둘지 | `[POLICY]` |
+| `ROS_LOCALHOST_ONLY` | 실차 셸은 0. agent에 loopback 전용 프로파일을 주는 대안은 미측정 | 실차에서 확인 |
+| 명령 발행자 감지 | 감지까지 그래프 전파 + 최대 200 ms 동안은 섞일 수 있다. `mitt_joy_direct` 쪽에도 같은 검사를 두면 양쪽이 막힌다 | `ros/joy-direct` 브랜치에서 |
+| 오도메트리 선속도 | 컨트롤러는 두 뒷바퀴를 차동으로 보고 `v·R²/(R² − w²/4)`를 낸다. 한 엔코더 값을 두 바퀴에 주므로 최대 조향(R ≈ 1.7 m)에서 약 1.7 % 크게 나온다 | 참고(EKF·rollout에서 흡수) |
+| 후진 상한 | Nav2 velocity_smoother `min_velocity −0.6`, 펌웨어·플러그인 −0.5 | 플러그인이 묶음 |
+| teleop 조향 | `scale_angular 0.8`이면 0.5 m/s에서 φ = 40.6°로 포화(동작은 정상) | 참고 |
+| 조향 재보정 | 2026-12-20 좌·우 한계를 다시 재고 영점을 저장했다(c_L 3719, c_R 3230, c0 3503, k 0.07358 °/count). `vehicle_config.h`는 `firmware/steer-pot` 8e76e33, 기록은 `config/calibration/steering.yaml` | 완료 |
+| FAULT_ENCODER와 속도 | 묶을지 | `[POLICY]` |
+
+## 마지막 갱신
+
+- 2026-12-20, 브랜치 `ros/real-car`(base `34d19be`), 이 문서와 같은 커밋. 펌웨어 기준 `firmware/imu` `2161fa7`(브랜치 재구성 전 해시 `e717ee4`, 소스 트리 동일). 검토 9개 반영.
