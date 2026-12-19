@@ -4,7 +4,8 @@
 // AngleCheck (04 §4.1): judges every AS5600 sample and decides angle_ok.
 //   1. I2C read: a stuck bus (hal::I2cBus timing) stops reads for 100 ms; short failures (NAK,
 //      short count) do not. Either way the sample is bad.
-//   2. Magnet: MD = 1, ML = 0, MH = 0.
+//   2. Magnet: MD = 1, ML = 0, MH = 0. With the pot, AngleSample::magnet_ok is "sensor OK" (off
+//      the rails, reads agree; core::PotSampleFromReads), judged here the same way.
 //   3. c0 present and the geometry calibrated (SteerGeometry::valid), else "not calibrated".
 //   4. Range: theta_R - 3 deg <= theta <= theta_L + 3 deg.
 //   5. Rate: the change from the previous tick's reading <= 600 deg/s x the real dt.

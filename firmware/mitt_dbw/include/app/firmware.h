@@ -9,8 +9,9 @@
 // It implements uros::ZeroHandler (06 §4.1, §5.5): the zero service callback reaches the
 // decisions (core::DbwLogic) and the EEPROM (hal::C0Store) only through OnZeroRequest().
 //
-// STAGE 3 (06 §8 "stop and arm path"): every tick reads the AS5600, the drive encoder, the
-// E-stop sense (pin 20) and the i-BUS bytes (Serial3), and core::DbwLogic runs the input blocks,
+// STAGE 3 (06 §8 "stop and arm path"): every tick reads the steering angle sensor (the AS5600 or
+// the pot, config::kSteerSensor), the drive encoder, the E-stop sense (pin 20) and the i-BUS
+// bytes (Serial3), and core::DbwLogic runs the input blocks,
 // the Supervisor and the OutputArbiter. The relay gate (pin 21) goes HIGH only by an RC arm (SwC
 // KILL -> MANUAL); there is no controller yet, so the pulses are the neutral constant or a
 // computed 1500 us. /mitt/dbw/status goes out over micro-ROS in ROS domain 10 + N, and the zero
@@ -31,6 +32,7 @@
 #include "hal/i2c_bus.h"
 #include "hal/ibus_port.h"
 #include "hal/pwm_out.h"
+#include "hal/steer_pot.h"
 #include "hal/watchdog.h"
 #include "uros/dbw_node.h"
 #include "uros/handlers.h"
@@ -48,6 +50,10 @@ class Firmware final : public uros::ZeroHandler {
  private:
   void Tick(uint64_t now_us);  // 04 §3 steps 1-7
 
+  // The steering angle sensor that config::kSteerSensor names: only that one is started and read.
+  void BeginAngleSensor();                       // boot step 3
+  core::AngleSample ReadAngle(uint64_t now_us);  // tick step 1
+
   // uros::ZeroHandler, called by DbwNode's service callback inside session_.Step() (06 §5.5).
   // Private: nothing else may start an EEPROM write.
   uros::ZeroReply OnZeroRequest() override;
@@ -61,8 +67,9 @@ class Firmware final : public uros::ZeroHandler {
   hal::PwmOut pwm_;
   hal::RelayGate relay_gate_;
   hal::StatusLed led_;
-  hal::I2cBus angle_bus_;  // Wire, pins 18 and 19
+  hal::I2cBus angle_bus_;  // Wire, pins 18 and 19: SteerSensor::kAs5600 only
   hal::As5600 as5600_;
+  hal::SteerPot steer_pot_;  // pin 18 (A4) as analog: SteerSensor::kPot only
   hal::DriveEncoder encoder_;
   hal::EstopPin estop_pin_;  // pin 20
   hal::IbusPort ibus_port_;  // Serial3, RX pin 15

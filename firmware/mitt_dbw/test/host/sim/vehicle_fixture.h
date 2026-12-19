@@ -29,6 +29,17 @@ inline core::VehicleParams Vehicle2Like() {
   return v;
 }
 
+// Vehicle 2 with the steering pot (config/vehicle_config.h, 2026-12-19): k = 35.98 deg / 525
+// counts, the raw value grows toward the left lock. A c0 in 3190..3713 is calibrated.
+inline constexpr uint16_t kPotC0 = 3461;  // the c0 of the calibration sitting
+inline core::VehicleParams Vehicle2Pot() {
+  core::VehicleParams v = Vehicle2Like();
+  v.k_deg_per_count = (15.52f - (-20.46f)) / (3714 - 3189);
+  v.raw_left = 3714;
+  v.raw_right = 3189;
+  return v;
+}
+
 // The magnet turned the other way: k < 0, so c_L < c_R; theta_L is still > 0.
 inline core::VehicleParams NegativeK() {
   core::VehicleParams v = Vehicle2Like();

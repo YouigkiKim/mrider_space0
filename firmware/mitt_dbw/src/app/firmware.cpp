@@ -47,7 +47,7 @@ void Firmware::Setup() {
   watchdog_.Begin();       // (1) first, before any output is driven; reads the reset cause
   pwm_.BeginNeutral();     // (2) pins 2 and 3 at the neutral duty constant, 50 Hz
   relay_gate_.BeginLow();  //     pin 21 LOW (STOCK)
-  angle_bus_.Begin();      // (3) inputs: Wire on pins 18 and 19 at 100 kHz,
+  BeginAngleSensor();      // (3) inputs: the steering sensor (pot on pin 18, or Wire 18/19),
   encoder_.Begin();        //     QDC on pins 0 and 1,
   estop_pin_.Begin();      //     E-stop sense on pin 20 (INPUT_PULLDOWN),
   ibus_port_.Begin();      //     i-BUS on Serial3 RX pin 15 with its larger receive buffer
@@ -76,9 +76,9 @@ void Firmware::Loop() {
 // 04 §3 steps 1-7 (06 §5.2).
 void Firmware::Tick(uint64_t now_us) {
   core::TickInputs in;  // (1) read
-  in.now_us = now_us;   //     the AS5600 sample time: the status stamp (04 §9.4)
+  in.now_us = now_us;   //     the angle sample time: the status stamp (04 §9.4)
   in.dt_us = tick_clock_.dt_us();
-  in.angle = logic_.AngleReadAllowed(now_us) ? as5600_.Read() : core::AngleSample::Skipped();
+  in.angle = ReadAngle(now_us);
   in.wheel_ticks = encoder_.Read();
   in.estop_high = estop_pin_.Read();  // HIGH = released
   in.ibus = ibus_port_.Drain();       // the bytes that came since the last tick
@@ -91,6 +91,27 @@ void Firmware::Tick(uint64_t now_us) {
 
   led_.Toggle();     // (7) one toggle per tick: ~104 Hz on pin 13
   watchdog_.Feed();  //     only here, at the end of a complete tick
+}
+
+// Boot step 3, the steering angle sensor (config::kSteerSensor, team [POLICY] 2026-12-19). One of
+// the two only: Wire.begin() takes pin 18 as SDA, which would drive it against the pot's wiper.
+void Firmware::BeginAngleSensor() {
+  if constexpr (config::kSteerPot) {
+    steer_pot_.Begin();  // pin 18 INPUT_DISABLE, ADC 12 bit
+  } else {
+    angle_bus_.Begin();  // Wire on pins 18 and 19 at 100 kHz
+  }
+}
+
+// Tick step 1, the steering angle (04 §4.1). AngleReadAllowed() is false only while reads rest
+// after a stuck I2C bus, so it is always true for the pot (its samples are never kBusStuck).
+core::AngleSample Firmware::ReadAngle(uint64_t now_us) {
+  if (!logic_.AngleReadAllowed(now_us)) return core::AngleSample::Skipped();
+  if constexpr (config::kSteerPot) {
+    return steer_pot_.Read();
+  } else {
+    return as5600_.Read();
+  }
 }
 
 // The zero service (04 §9.2, 06 §5.5). Runs inside session_.Step() -- the executor spin, CONNECTED

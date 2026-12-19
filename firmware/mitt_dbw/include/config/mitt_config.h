@@ -52,6 +52,8 @@ constexpr uint8_t kPinRelayGate = 21;   // relay MUX gate output, HIGH = DBW, LO
 constexpr uint8_t kPinStatusLed = 13;   // [POLICY] §3.1: on-board LED, toggled once per tick
 constexpr uint8_t kEncoderChannel = 1;  // [POLICY] QDC channel: QuadEncoder(1, 0, 1, 0), as in
                                         //          bench quad_count
+constexpr uint8_t kPinSteerPot = 18;    // [POLICY] team 2026-12-19: the steering pot wiper on A4,
+                                        //          the AS5600's SDA pin (SteerSensor::kPot, §4.1)
 
 // ---- 04 §2 boot, §3 loop ---------------------------------------------------------------------
 // One tick every 4.8 ms (~208 Hz): the average stays >= 200 Hz (safety.md §6 Stage 1) even when
@@ -111,6 +113,34 @@ constexpr uint8_t kAs5600Address = 0x36;        // [SPEC] AS5600 7-bit I2C addre
                                                 //   Stage 0 hal.cpp, bench as5600_check)
 constexpr uint16_t kAs5600Counts = 4096;        // [SPEC] 12-bit RAW ANGLE: one turn = 4096
                                                 //   counts, differences wrap into -2048..2047
+
+// ---- 04 §4.1 the steering angle sensor (team [POLICY] 2026-12-19) -----------------------------
+// Which sensor reads the steering angle is picked per vehicle by config::kSteerSensor
+// (config/vehicle_config.h). Both fill the same core::AngleSample with a 12-bit raw value, so
+// AngleCheck, SteerGeometry, ZeroGate and the c0 record work the same with either.
+//   kAs5600  the magnetic encoder on Wire, pins 18 and 19 (hal::As5600), docs/design/dbw.md §6.
+//   kPot     a single-turn potentiometer on pin 18 = A4, read by the ADC (hal::SteerPot): the
+//            fallback of dbw.md §6 and calibration.md §1, wired as in bench pot_check. Wire is
+//            then never started: Wire.begin() takes pin 18 as SDA and pulls it against the wiper.
+enum class SteerSensor : uint8_t { kAs5600, kPot };
+
+// The pot sample of one tick (core::PotSampleFromReads). The zero service needs 0.5 s within
+// 0.2 deg (kZeroStableDeg), about 2 counts with vehicle 2's pot k (0.0685 deg/count), and the
+// bench showed 2-4 counts peak to peak with a median of 9 (pot_check, 2026-12-19). So the sample
+// is the mean of the middle reads of 32: the 8 lowest and the 8 highest are dropped (spikes), the
+// other 16 averaged (noise).
+constexpr uint8_t kPotAdcBits = 12;            // [POLICY] 0..4095, the AS5600's raw range too
+constexpr uint16_t kPotAdcMax = 4095;          // [POLICY] (1 << kPotAdcBits) - 1
+constexpr uint8_t kPotReadsPerSample = 32;     // [TUNE] ADC reads per tick, no hardware averaging
+constexpr uint8_t kPotTrimEach = 8;            // [TUNE] dropped at each end before averaging
+constexpr uint16_t kPotRailMarginCounts = 40;  // [POLICY] within 40 counts (~32 mV) of 0 or 4095:
+                                               //   a wire off or a short (bench pot_check RAIL)
+constexpr uint16_t kPotSpreadMaxCounts = 40;   // [TUNE] the averaged reads further apart than this
+                                               //   (~2.7 deg on vehicle 2): no steady wiper voltage
+
+static_assert(kPotAdcMax == (1u << kPotAdcBits) - 1, "kPotAdcMax must match kPotAdcBits");
+static_assert(kPotAdcMax < kAs5600Counts, "the pot raw value must fit the 12-bit c0 record");
+static_assert(2 * kPotTrimEach < kPotReadsPerSample, "the pot trim must leave reads to average");
 
 // ---- 04 §4.2 RcInput (FS-iA6B i-BUS on Serial3) ----------------------------------------------
 constexpr uint32_t kIbusBaud = 115200;         // [SPEC] 8N1, not inverted (04-firmware.md §4.5)

@@ -3,8 +3,9 @@
 //
 // vehicle_config.h -- the constants that differ per vehicle, selected by MITT_VEHICLE (04 §2,
 // 06 §3). Everything else is in config/mitt_config.h.
-//   k                kSteerDegPerCount   deg per AS5600 count, signed (04 §4.1)
-//   c_L, c_R         kSteerRawLeft/Right AS5600 raw value at full left / right lock (04 §4.1)
+//   sensor           kSteerSensor        which steering angle sensor (config::SteerSensor)
+//   k                kSteerDegPerCount   deg per raw count of that sensor, signed (04 §4.1)
+//   c_L, c_R         kSteerRawLeft/Right its raw value at full left / right lock (04 §4.1)
 //   meters_per_tick  kMetersPerTick      drive encoder distance per x4 count (04 §7)
 //   kDriveTicksSign  +1 or -1, so that drive_ticks grows when the car rolls forward (04 §7)
 // The end angles are not stored: theta_L = k (c_L - c0) and theta_R = k (c_R - c0) are computed
@@ -20,6 +21,8 @@
 
 #include <stdint.h>
 
+#include "config/mitt_config.h"  // config::SteerSensor
+
 #if !defined(MITT_VEHICLE)
 #error "MITT_VEHICLE is not defined: build an env that sets it (platformio.ini, -D MITT_VEHICLE=N)"
 
@@ -29,7 +32,7 @@
 // commit that fills in the measured values deletes this #warning.
 // One string literal spliced across lines (backslash-newline): it prints as one line.
 #warning \
-    "vehicle 2 constants are PLACEHOLDERS (k, c_L, c_R, meters_per_tick, \
+    "vehicle 2 constants are PLACEHOLDERS (the end angles behind the pot k, meters_per_tick, \
 kDriveTicksSign), and its steering sensor is NOT USED (kSteerSensorUsed = false): the arm does \
 not wait for angle_ok. Do not run closed-loop steering (stage 4) on the car with them."
 
@@ -37,6 +40,36 @@ namespace mitt::config {
 
 constexpr uint32_t kVehicle = 2;  // domain ID = kDomainIdBase + kVehicle = 12 (04 §9.1)
 
+// Steering angle sensor [POLICY], team decision 2026-12-19: the AS5600 on the kingpin is replaced
+// by a single-turn pot on pin 18 (A4), the fallback of docs/design/dbw.md §6 and calibration.md
+// §1, wired as bench pot_check (commit 9f42e42; R2, the SDA pull-up, cut on the signal board).
+// Pin 18 as an analog input differs from the pin table of docs/build/04-firmware.md. kAs5600
+// brings back the original path (hal::As5600 on Wire) with the AS5600 constants further down;
+// the wiring must match the choice, and Wire must never run with the pot on pin 18.
+constexpr SteerSensor kSteerSensor = SteerSensor::kPot;
+
+// ---- The pot (kSteerSensor = kPot) ----
+// c_L, c_R [MEASURE] 2026-12-19 on vehicle 2, pot on the front RIGHT kingpin, the raw value grows
+// toward the left lock (k > 0): firmware/bench/tools/steer_pot_calib.py over bench pot_check
+// (firmware 9f42e42 + bench changes), each the median of 1 s held still (spread 2-8 counts). The
+// same sitting gave c0 = 3461, but c0 is not a constant: the zero service saves it (04 §9.2).
+// k [MEASURE] = (theta_L - theta_R) / (c_L - c_R) = 35.98 deg / 525 counts = 0.06853 deg/count,
+// with PLACEHOLDER end angles: the front right wheel, theta_L = +15.52 deg (outer) and
+// theta_R = -20.46 deg (inner), measured 2026-11-28 by the simulation team from lines drawn along
+// the wheel and trigonometry, not with an angle gauge (ros2_ws/src/mitt_description/config/
+// vehicles/vehicle2.yaml from c0b4828). TODO [MEASURE]: the end angles with an angle gauge
+// (calibration.md §1.2), then k again.
+//   - Valid geometry (theta_L > 0 > theta_R) for a stored c0 in 3190..3713.
+//   - The pot turns ~281 deg over 0..4095 (|k| x 4096), as a 270-300 deg pot should.
+//   - The tool warned that the k of each side differ by 20 % (left 0.0613, right 0.0752
+//     deg/count): with c0 = 3461 the ends come out at +17.34 / -18.64 deg, not +15.52 / -20.46.
+//     The end angles fit c0 ~ 3488: c0 was taken ~1.8 deg right of where they put straight, or
+//     they do not belong to this wheel. Re-zero with the service, wheels straight.
+constexpr float kSteerPotDegPerCount = (15.52f - (-20.46f)) / (3714 - 3189);
+constexpr uint16_t kSteerPotRawLeft = 3714;
+constexpr uint16_t kSteerPotRawRight = 3189;
+
+// ---- The AS5600 (kSteerSensor = kAs5600), placeholders kept for the original path ----
 // k [MEASURE] 04 §4.1. TODO [MEASURE]: k = (theta_L - theta_R) / (c_L - c_R) from bench
 // as5600_check (c_L, c_R) and an angle gauge on the sensed wheel (theta_L, theta_R) (06 §8 step 0,
 // calibration.md §1.2), the raw difference wrapped into -2048..2047. The magnet cap should turn
@@ -46,7 +79,7 @@ constexpr uint32_t kVehicle = 2;  // domain ID = kDomainIdBase + kVehicle = 12 (
 // about 409 counts (387..432 with 1 deg per end); far from that, re-check the mount and the end
 // angles. Placeholder: +360/4096, one 12-bit turn per 360 deg (the Stage 0 one); the sign is not
 // measured.
-constexpr float kSteerDegPerCount = 360.0f / 4096.0f;
+constexpr float kSteerAs5600DegPerCount = 360.0f / 4096.0f;
 
 // c_L, c_R [MEASURE] 04 §4.1. TODO [MEASURE]: the raw values at full left and full right lock,
 // read with bench as5600_check in the same sitting as c0 (06 §8 step 0, calibration.md §1.2).
@@ -67,8 +100,14 @@ constexpr float kSteerDegPerCount = 360.0f / 4096.0f;
 //     one, the measured values should give k wrap(c_L - c0) = +15.52 deg and
 //     k wrap(c_R - c0) = -20.46 deg within 1 deg (borrowed from calibration.md §1.4, [POLICY]):
 //     about 177 and 233 counts from c0 in magnitude.
-constexpr uint16_t kSteerRawLeft = 2225;
-constexpr uint16_t kSteerRawRight = 1815;
+constexpr uint16_t kSteerAs5600RawLeft = 2225;
+constexpr uint16_t kSteerAs5600RawRight = 1815;
+
+// ---- The constants of the sensor in use, handed to core (app::Firmware) ----
+constexpr bool kSteerPot = kSteerSensor == SteerSensor::kPot;
+constexpr float kSteerDegPerCount = kSteerPot ? kSteerPotDegPerCount : kSteerAs5600DegPerCount;
+constexpr uint16_t kSteerRawLeft = kSteerPot ? kSteerPotRawLeft : kSteerAs5600RawLeft;
+constexpr uint16_t kSteerRawRight = kSteerPot ? kSteerPotRawRight : kSteerAs5600RawRight;
 
 // meters_per_tick [MEASURE] 04 §7. TODO [MEASURE]: the rollout (calibration.md §2.1 step 3: push
 // the car a taped 10 m, meters_per_tick = L / |delta drive_ticks|, 3 runs averaged). Until then
@@ -86,7 +125,9 @@ constexpr int8_t kDriveTicksSign = +1;
 
 // Steering sensor used [POLICY], team decision 2026-12-19: vehicle 2's AS5600 cannot be used. At
 // the bench the zero service answered "no AS5600 reading (I2C or magnet)" with the E-stop pressed,
-// and the team reports the sensor unusable. false: the Supervisor neither waits for angle_ok to
+// and the team reports the sensor unusable. The pot that replaces it (kSteerSensor) stays out of
+// the arm and the stops too until the bench shows angle_ok holding with it; a separate commit
+// then sets true. false: the Supervisor neither waits for angle_ok to
 // arm nor stops on angle_ok false (core::Supervisor), so an arm can raise the relay gate (pin 21);
 // FAULT_ENCODER is still reported in /mitt/dbw/status. This differs from docs/build/04-firmware.md
 // §5.1 (angle_ok is an arm condition) and §5.2 (its loss is a stop condition). Safe at stage 3

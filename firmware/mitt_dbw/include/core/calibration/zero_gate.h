@@ -9,7 +9,7 @@
 //   1. E-stop sense PRESSED (gate LOW alone could be STOCK with the parent remote steering)
 //   2. the Supervisor in ESTOP-NEUTRAL
 //   3. the relay gate LOW
-//   4. the AS5600 gives a reading now (I2C OK, magnet OK)
+//   4. the steering sensor gives a reading now (AS5600: I2C OK, magnet OK; pot: sensor OK)
 //   5. the raw value stable for 0.5 s within the counts of 0.2 deg (through |k|). Raw values, so
 //      a first zero without c0 can be judged too.
 //   6. when the angle reference latch is set: the end check passes.
@@ -49,7 +49,7 @@ enum class ZeroReject : uint8_t {
   kNotPressed,       // E-stop sense is not PRESSED
   kNotEstopNeutral,  // the Supervisor is not in ESTOP-NEUTRAL
   kGateNotLow,       // the relay gate is not LOW
-  kNoReading,        // no AS5600 reading now (I2C or magnet)
+  kNoReading,        // no steering sensor reading now (AS5600: I2C or magnet; pot: rail, spread)
   kNotStable,        // not 0.5 s within 0.2 deg yet
   kEndCheckFailed,   // the reference latch is set and the ends are not within 0.5 deg
   kStoreFailed,      // EEPROM write or read-back failed (set by app::Firmware)

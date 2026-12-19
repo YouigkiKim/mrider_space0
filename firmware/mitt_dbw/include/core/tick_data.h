@@ -20,13 +20,17 @@
 
 namespace mitt::core {
 
-// One AS5600 read (04 §4.1): STATUS and RAW ANGLE in one transaction (hal::As5600).
+// One steering angle sample (04 §4.1), from the sensor config::kSteerSensor names:
+//   AS5600: STATUS and RAW ANGLE in one transaction (hal::As5600).
+//   pot:    the ADC reads of the tick (hal::SteerPot, core::PotSampleFromReads); status is
+//           always kOk and magnet_ok means "sensor OK" (off the rails, reads agree).
 // The default value is a read that did not happen (reads resting after a stuck bus).
 struct AngleSample {
   I2cStatus status = I2cStatus::kSkipped;
-  bool magnet_ok = false;  // MD = 1, ML = 0, MH = 0; meaningful only when status == kOk
-  uint16_t raw = 0;        // RAW ANGLE 0..4095; meaningful only when status == kOk
-  uint32_t read_us = 0;    // how long the transaction took (the rest starts after it)
+  bool magnet_ok = false;  // AS5600: MD = 1, ML = 0, MH = 0; pot: sensor OK. Meaningful only
+                           // when status == kOk
+  uint16_t raw = 0;        // 0..4095 (RAW ANGLE, or the pot ADC); meaningful only when kOk
+  uint32_t read_us = 0;    // how long the read took (the I2C rest starts after it)
 
   static AngleSample Skipped() { return AngleSample{}; }
 };

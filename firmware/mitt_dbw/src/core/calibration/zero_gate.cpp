@@ -39,7 +39,7 @@ const char* ToText(ZeroReject reason) {
     case ZeroReject::kGateNotLow:
       return "relay gate not LOW";
     case ZeroReject::kNoReading:
-      return "no AS5600 reading (I2C or magnet)";
+      return "no steering sensor reading (AS5600: I2C or magnet; pot: rail or noise)";
     case ZeroReject::kNotStable:
       return "steering not still: 0.5 s within 0.2 deg needed";
     case ZeroReject::kEndCheckFailed:
