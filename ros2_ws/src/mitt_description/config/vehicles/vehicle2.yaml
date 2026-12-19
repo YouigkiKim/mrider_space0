@@ -33,3 +33,8 @@ min_turning_radius: 2.15   # m  rear axle centre at full lock, left 2.150 / righ
 # straight ahead and at lock, angle by trigonometry. One limit serves both steer joints, so the
 # outer lock is used. The car turns ~25 % wider than these angles imply (tyre slip).
 steer_limit_deg: 15.52     # deg  front right wheel, full left lock (outer), 2026-11-28
+
+# The LiDAR's 0-degree ray points to the REAR on vehicle 2. With 0 here, a hand held in
+# front of the LiDAR showed at 180 deg in /scan, the laptop behind it at 0 deg and a chair
+# on the right on the scan's left side (2026-12-20, real_stack on the car).
+lidar_yaw_deg: 180.0      # deg  laser_link yaw, hand and chair test, 2026-12-20

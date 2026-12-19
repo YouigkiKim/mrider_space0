@@ -11,6 +11,7 @@ vehicle_serial: "vehicle 2"
 firmware_commit: "2161fa7"   # firmware/imu (before the 2026-12-20 branch restructure: e717ee4, same source tree)
 software_commit: null
 
-laser_joint: {source: "URDF estimate", measured: false, refined: false}   # §4.2, §4.3
+laser_joint: {source: "URDF estimate", measured: false, refined: false,     # §4.2, §4.3
+              yaw_checked: "180 deg (vehicle2.yaml lidar_yaw_deg): hand in front of the LiDAR showed at 180 deg with yaw 0, 2026-12-20"}
 imu_joint: {source: "URDF estimate", measured: false}                     # §5 step 4
 camera_joint: {source: "URDF estimate", measured: false, refined: false}  # §4.4

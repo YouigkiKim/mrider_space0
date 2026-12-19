@@ -18,6 +18,7 @@
   <xacro:property name="ds" value="${dims}"/>  <!-- urdf/mitt_dimensions.xacro -->
   <xacro:property name="mast_h"      value="${ds['mast_height']}"/>
   <xacro:property name="cam_pitch"   value="${radians(ds['camera_pitch_deg'])}"/>
+  <xacro:property name="lidar_yaw"   value="${radians(ds['lidar_yaw_deg'])}"/>
   <xacro:property name="wb"          value="${ds['wheelbase']}"/>
   <xacro:property name="wheel_rr"    value="${ds['wheel_radius']}"/>
   <xacro:property name="body_hh"     value="${ds['chassis_height']}"/>
@@ -80,7 +81,7 @@
   <joint name="laser_joint" type="fixed">
     <parent link="mast_link"/>
     <child link="laser_link"/>
-    <origin xyz="0 0 ${mast_len - 0.06}" rpy="0 0 0"/>
+    <origin xyz="0 0 ${mast_len - 0.06}" rpy="0 0 ${lidar_yaw}"/>
   </joint>
 
   <gazebo reference="laser_link">

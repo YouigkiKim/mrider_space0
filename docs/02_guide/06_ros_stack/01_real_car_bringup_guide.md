@@ -189,6 +189,7 @@ ros2 run tf2_ros tf2_echo odom base_link               # 차를 손으로 밀면
 | `meters_per_tick` (rollout, `calibration.md` §2.1) | `config/calibration/odom.yaml` | launch만 다시. 펌웨어 `kMetersPerTick`도 같은 커밋으로 |
 | 조향 c0·c_L·c_R·k | 펌웨어 `vehicle_config.h`, 기록은 `config/calibration/steering.yaml` | 펌웨어 업로드. 노트북은 바꿀 것 없음 |
 | 차량 치수(L, w, r) | `ros2_ws/src/mitt_description/config/vehicles/vehicle2.yaml` | `colcon build --packages-select mitt_description`. 컨트롤러와 플러그인이 함께 바뀐다 |
+| 라이다 방향 `lidar_yaw_deg` (`calibration.md` §4.3) | 같은 파일 | 같은 빌드 뒤 launch를 다시 띄운다(`robot_state_publisher`가 시작할 때 읽는다) |
 
 ## 7. 막혔을 때
 
@@ -210,6 +211,7 @@ ros2 run tf2_ros tf2_echo odom base_link               # 차를 손으로 밀면
 | 조이스틱이 안 됨 | 패드가 WSL에 안 붙음, X 모드(WSL에 xpad 없음), deadman | usbipd로 연결, 뒷면 스위치 D, LB를 누른 채로. `/dev/input/by-id`에 `event-joystick` 확인(§3) |
 | 오른쪽 스틱을 앞뒤로 밀면 조향되고 좌우는 반응 없음 | D 모드인데 `axis_angular` 기본값 3(X 모드) | `axis_angular:=2` |
 | 차가 떨림(TF) | odom → base_link 발행자 둘 | EKF를 따로 또 띄우지 않는다. `real_stack`은 한 번만 띄운다 |
+| 차 앞에 둔 물체가 스캔(RViz)에서 차 뒤에 보임, 좌우도 반대 | 라이다 0°가 차 뒤를 향하게 달림. 원본 URDF는 0°가 차 앞이라고 가정 | `vehicle2.yaml`의 `lidar_yaw_deg: 180`(차량 2는 이미 적혀 있음). 손을 라이다 앞 20–30 cm에 대서 스캔 0° 근처에 나오는지 확인 |
 | `/scan`이 1–2 Hz인데 라이다 모터는 평소 속도로 돎 | 라이다가 USB-C 멀티포트 어댑터 안의 USB 2.0 허브(Genesys `05e3:0610`)를 거쳐 usbip로 붙음. 데이터가 최대 3 s씩 끊겼고 깨진 바이트는 없었다. 다시 붙이기, 게임패드 빼기, 노드만 따로 띄우기로는 낫지 않았다 | 라이다를 노트북 본체 포트에 꽂고 다시 attach. 2026-12-20 차량 2: 허브 1.3 Hz → 본체 포트 11.9 Hz |
 | `/mitt/dbw/status`, `/imu/data`가 갑자기 멈춤. agent는 살아 있고 `usbipd list`는 `Attached` | Teensy USB 데이터가 끊김. agent가 3 s 동안 0 바이트를 읽었다(2026-12-20, 차를 손으로 움직이던 중). 선이 당겨진 것으로 추정, 미확정 | agent를 끈다 → `usbipd detach --busid <id>` → `usbipd attach --wsl --busid <id>` → agent를 다시 띄운다. launch는 status가 0.25 s 끊기면 속도 0을 내므로 그대로 두어도 되지만, 오도메트리는 끊긴 동안 멈춘다 |
 | IMU yaw가 갑자기 0 근처로 돌아가고 EKF 방향이 함께 튐 | 펌웨어가 IMU를 다시 초기화했다(`/imu/data` 약 11 s 끊김, 2026-12-20 04:10, status는 계속 들어옴). `ekf_indoor.yaml`의 `imu0`이 절대 yaw를 쓰므로 재초기화한 yaw가 그대로 들어온다 | 차가 서 있고 처음 방향 근처면 튐이 작다. 차가 돌아 있으면 그만큼 튄다. `imu0`에서 yaw를 빼고 yaw 각속도만 쓰는 안은 팀 결정 대기 |
