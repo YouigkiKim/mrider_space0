@@ -72,7 +72,9 @@ ros2 daemon stop                              # 위 변수를 바꿨으면 한 �
 - **`ROS_LOCALHOST_ONLY=0`인 이유:** `setup_env.sh`는 트윈(시뮬레이터)용으로 1을 둔다. micro-ROS agent는 이 변수를 읽지 않고
   Fast DDS 기본 transport로 참가자를 만든다. 그래서 1이면 노트북의 ROS 노드가 agent를 보지 못해 `/mitt/dbw/status`가 안 보인다
   (2026-12-20 차량 2에서 팀이 확인). 0으로 두어도 차량마다 다른 도메인(12)이 격리를 맡는다(`docs/design/software.md` §3.4).
-- WSL에서는 Teensy와 게임패드를 `usbipd attach --wsl --busid <id>`로 붙인다.
+- WSL에서는 Teensy, 라이다, 게임패드를 `usbipd attach --wsl --busid <id>`로 붙인다. busid는 꽂은 포트마다 다르다.
+  - **라이다와 Teensy는 노트북 본체 USB 포트에 꽂는다.** USB-C 멀티포트 어댑터 안의 USB 2.0 허브를 거치면 라이다 `/scan`이 1–2 Hz로 떨어졌다(§7).
+  - 차를 손으로 밀거나 들 때는 USB 선에 여유를 둔다. 선이 당겨진 뒤 Teensy 데이터가 멈춘 일이 있다(§7).
 - **게임패드(F710) 확인:** `ls /dev/input/by-id`에 `…RumblePad_2-event-joystick`이 보이면 된다.
   - WSL 커널에는 joydev가 없어 `/dev/input/js0`는 생기지 않는다. 정상이다. joy 3.3.0은 SDL2로 `event` 장치를 읽는다.
   - 이 PC의 WSL 커널(6.6.87.2)은 `CONFIG_INPUT_JOYSTICK`이 꺼져 있어 xpad 드라이버가 없다. X 모드의 F710은 HID 장치가 아니므로
@@ -208,3 +210,6 @@ ros2 run tf2_ros tf2_echo odom base_link               # 차를 손으로 밀면
 | 조이스틱이 안 됨 | 패드가 WSL에 안 붙음, X 모드(WSL에 xpad 없음), deadman | usbipd로 연결, 뒷면 스위치 D, LB를 누른 채로. `/dev/input/by-id`에 `event-joystick` 확인(§3) |
 | 오른쪽 스틱을 앞뒤로 밀면 조향되고 좌우는 반응 없음 | D 모드인데 `axis_angular` 기본값 3(X 모드) | `axis_angular:=2` |
 | 차가 떨림(TF) | odom → base_link 발행자 둘 | EKF를 따로 또 띄우지 않는다. `real_stack`은 한 번만 띄운다 |
+| `/scan`이 1–2 Hz인데 라이다 모터는 평소 속도로 돎 | 라이다가 USB-C 멀티포트 어댑터 안의 USB 2.0 허브(Genesys `05e3:0610`)를 거쳐 usbip로 붙음. 데이터가 최대 3 s씩 끊겼고 깨진 바이트는 없었다. 다시 붙이기, 게임패드 빼기, 노드만 따로 띄우기로는 낫지 않았다 | 라이다를 노트북 본체 포트에 꽂고 다시 attach. 2026-12-20 차량 2: 허브 1.3 Hz → 본체 포트 11.9 Hz |
+| `/mitt/dbw/status`, `/imu/data`가 갑자기 멈춤. agent는 살아 있고 `usbipd list`는 `Attached` | Teensy USB 데이터가 끊김. agent가 3 s 동안 0 바이트를 읽었다(2026-12-20, 차를 손으로 움직이던 중). 선이 당겨진 것으로 추정, 미확정 | agent를 끈다 → `usbipd detach --busid <id>` → `usbipd attach --wsl --busid <id>` → agent를 다시 띄운다. launch는 status가 0.25 s 끊기면 속도 0을 내므로 그대로 두어도 되지만, 오도메트리는 끊긴 동안 멈춘다 |
+| IMU yaw가 갑자기 0 근처로 돌아가고 EKF 방향이 함께 튐 | 펌웨어가 IMU를 다시 초기화했다(`/imu/data` 약 11 s 끊김, 2026-12-20 04:10, status는 계속 들어옴). `ekf_indoor.yaml`의 `imu0`이 절대 yaw를 쓰므로 재초기화한 yaw가 그대로 들어온다 | 차가 서 있고 처음 방향 근처면 튐이 작다. 차가 돌아 있으면 그만큼 튄다. `imu0`에서 yaw를 빼고 yaw 각속도만 쓰는 안은 팀 결정 대기 |
