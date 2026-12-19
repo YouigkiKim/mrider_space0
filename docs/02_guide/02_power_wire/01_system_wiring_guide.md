@@ -60,6 +60,22 @@
 | **PWM 2** (신호 기판 3핀 헤더) | **M2** (신호 MUX (Pololu 2806)) | 신호 → 신호<br>n/c ✕ VM (+5 V) (잇지 않음)<br>GND → GND | 3선 서보 케이블 |
 | **IMUP + IMUS** (신호 기판) | **BNO085** (IMU 보드) | 3.3 V → VIN<br>GND → GND<br>위: SCL1 → SCL<br>아래: SDA1 → SDA | 4선 · 수십 cm 이내 (I²C) |
 
+> [!WARNING]
+> **2호차: STRS + STRP에는 AS5600 대신 조향 가변저항이 물린다 (2026-12-19부터)**
+>
+> 같은 4선 케이블을 쓰고, 위 표의 AS5600 줄 대신 아래처럼 잇는다. 핀 18을 아날로그로 쓰는 것은 팀 `[POLICY]`다(`docs/build/04-firmware.md` §4.1 핀 표와 다름).
+>
+> | 신호 기판 | 가변저항 모듈 |
+> |---|---|
+> | STRP 3.3 V | VCC |
+> | STRP GND | GND |
+> | STRS SDA (Teensy 핀 18) | OUT (와이퍼) |
+> | STRS SCL (Teensy 핀 19) | 잇지 않음 |
+>
+> - 신호 기판의 R2(SDA 풀업 4.7 kΩ)를 잘라 둔다.
+> - 이 배선에서는 `Wire`를 켜는 벤치 스케치(`i2c_scan`, `as5600_check`, `imu_check`, `pwm_effort_check`)를 올리지 않는다. 핀 18이 와이퍼와 맞붙는다. 확인은 `pot_check`로 한다.
+> - 원리와 보정: [조향 가변저항 가이드](../01_firmware/05_steer_pot_guide.md)
+
 #### ② 릴레이 구동 기판 (전원 박스) — 단자 → 상대편
 
 | 출발 | 도착 | 핀 대응 (출발 → 도착) | 선 |
