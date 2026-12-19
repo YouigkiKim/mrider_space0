@@ -49,25 +49,30 @@ constexpr uint32_t kVehicle = 2;  // domain ID = kDomainIdBase + kVehicle = 12 (
 constexpr SteerSensor kSteerSensor = SteerSensor::kPot;
 
 // ---- The pot (kSteerSensor = kPot) ----
-// c_L, c_R [MEASURE] 2026-12-19 on vehicle 2, pot on the front RIGHT kingpin, the raw value grows
-// toward the left lock (k > 0): firmware/bench/tools/steer_pot_calib.py over bench pot_check
-// (firmware 9f42e42 + bench changes), each the median of 1 s held still (spread 2-8 counts). The
-// same sitting gave c0 = 3461, but c0 is not a constant: the zero service saves it (04 §9.2).
-// k [MEASURE] = (theta_L - theta_R) / (c_L - c_R) = 35.98 deg / 525 counts = 0.06853 deg/count,
+// c_L, c_R [MEASURE] 2026-12-20 on vehicle 2, pot on the front RIGHT kingpin, the raw value grows
+// toward the left lock (k > 0): bench pot_check (firmware/bench, the sketch of 9f42e42), the median
+// of each lock held still (left 3719 over 3 s, spread 2; right 3230 over 30 s and pushed hard
+// once, spread 5). The hand-set straight position read 3505. c0 is not a constant: the zero
+// service saves it (04 §9.2).
+// k [MEASURE] = (theta_L - theta_R) / (c_L - c_R) = 35.98 deg / 489 counts = 0.07358 deg/count,
 // with PLACEHOLDER end angles: the front right wheel, theta_L = +15.52 deg (outer) and
 // theta_R = -20.46 deg (inner), measured 2026-11-28 by the simulation team from lines drawn along
 // the wheel and trigonometry, not with an angle gauge (ros2_ws/src/mitt_description/config/
 // vehicles/vehicle2.yaml from c0b4828). TODO [MEASURE]: the end angles with an angle gauge
 // (calibration.md §1.2), then k again.
-//   - Valid geometry (theta_L > 0 > theta_R) for a stored c0 in 3190..3713.
-//   - The pot turns ~281 deg over 0..4095 (|k| x 4096), as a 270-300 deg pot should.
-//   - The tool warned that the k of each side differ by 20 % (left 0.0613, right 0.0752
-//     deg/count): with c0 = 3461 the ends come out at +17.34 / -18.64 deg, not +15.52 / -20.46.
-//     The end angles fit c0 ~ 3488: c0 was taken ~1.8 deg right of where they put straight, or
-//     they do not belong to this wheel. Re-zero with the service, wheels straight.
-constexpr float kSteerPotDegPerCount = (15.52f - (-20.46f)) / (3714 - 3189);
-constexpr uint16_t kSteerPotRawLeft = 3714;
-constexpr uint16_t kSteerPotRawRight = 3189;
+//   - Valid geometry (theta_L > 0 > theta_R) for a stored c0 in 3231..3718.
+//   - The end angles fit c0 = 3508; the hand-set straight 3505 is 0.2 deg from it. With c0 = 3505
+//     the ends come out at +15.75 / -20.23 deg, k per side 0.0725 / 0.0744 (2.6 % apart):
+//     firmware/bench/tools/steer_pot_calib.py compute(), no warning. The pot turns ~301 deg over
+//     0..4095 (|k| x 4096).
+//   - The 2026-12-19 sitting (c_L 3714, c_R 3189, c0 3461; k 0.06853) had k per side 20 % apart.
+//     Today the left lock read the same (+5 counts) but the right lock 41 counts higher, so that
+//     right lock, or play in the pot coupling, was off. A stored c0 of ~3412 (zero service,
+//     wheels set by hand) made the left lock read +21 deg, above theta_L + kAngleRangeMarginDeg:
+//     FAULT_ENCODER at full left. Re-zero with the service, wheels straight.
+constexpr float kSteerPotDegPerCount = (15.52f - (-20.46f)) / (3719 - 3230);
+constexpr uint16_t kSteerPotRawLeft = 3719;
+constexpr uint16_t kSteerPotRawRight = 3230;
 
 // ---- The AS5600 (kSteerSensor = kAs5600), placeholders kept for the original path ----
 // k [MEASURE] 04 §4.1. TODO [MEASURE]: k = (theta_L - theta_R) / (c_L - c_R) from bench
