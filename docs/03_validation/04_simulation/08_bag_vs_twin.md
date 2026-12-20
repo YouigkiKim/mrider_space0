@@ -11,7 +11,7 @@
 |---|---|---|
 | bag | `mitt_v2_auto_20261220_203656` | `mitt_v2_auto_20261220_205212` |
 | 길이 | 232 s (AUTONOMOUS 221 s) | 246 s (AUTONOMOUS 236 s) |
-| 조건 | 지하 지도 `maps/demo_20261220`, AMCL + Nav2, 펌웨어 `5475088`, `ROS_DOMAIN_ID` 12 | 같음 |
+| 조건 | 지하 지도 `maps/demo_20261220`, AMCL + Nav2, 펌웨어 `96db352`(bag에는 해시가 없다. `ros/real-car` `f5e7f7c`에 "16:12부터 차량 2에서 실행"이라 적혀 있어 20:36·20:52 bag도 이 펌웨어다. 12-21 정정, 처음에는 `5475088`로 잘못 적음), `ROS_DOMAIN_ID` 12 | 같음 |
 | 끝 | AUTO → MANUAL → ESTOP (SwC KILL) | **micro-ROS 링크 5.56 s 끊김 → ESTOP** (E-stop 안 누름) |
 
 - 팀이 `ros2_ws/tools/real_car/autobag.py`로 AUTONOMOUS 동안 기록했다. 함께 온 README에 위 조건이 적혀 있다.
