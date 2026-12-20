@@ -16,7 +16,7 @@
 | 2 | `/mitt/dbw/status` 주기 | ≥ 50 Hz | ✅ **208.3 Hz** (30.3분, 1 s 창 중앙값 211 Hz, p5 202 Hz) — C-5 | 없음 |
 | 3 | USB 끊김 | 30분 이상 0회 | ❌ **30.3분에 0.25 s 넘는 끊김 28회**(1 s 넘는 것 0회), **약 33 s 주기** — C-5 | 원인 조사 (아래 측정 결과) |
 | 4 | F710 → 바퀴 움직임 지연 | p95 ≤ 100 ms | ❌ **구동 p95 198 ms**(중앙값 132, n 16). 노트북 구간 p95 9 ms. 원인: 펌웨어 가속 제한 — C-3 | 없음 (시연 뒤 펌웨어 과제) |
-| 5 | 같은 launch, sim과 실차 | 플러그인만 다름 | ⚠️ **실차 측정 완료.** 12-07 트윈과 차이 17 = 허용 14 + 예상 밖 3(`/mitt_dbw`, 낡은 트윈 기록의 `zero_sign_filter`·`/cmd_vel_mux`) — C-4 | **S: 현재 `main`으로 트윈 재기록 후 비교** |
+| 5 | 같은 launch, sim과 실차 | 플러그인만 다름 | ✅ **차이 15개 모두 허용, 예상 밖 0** (12-21 현재 `main` 트윈 기록과 비교) — C-4 | 없음 |
 | 6 | 트윈 대 실차 | 조향 범위·속도 제한·휠베이스·지연 10% | ⚠️ 휠베이스·속도 제한 통과, 안쪽 조향 −24%, 지연 295 ms 대 20 ms | 선택 **C-7** (각도계) — 미측정 |
 | 7 | 오도메트리 20 m 직선 | ≤ 2% | ❌ **3회 중 1회 통과**(4.17 / 1.30 / 3.96%). 거리 성분은 3회 모두 ≤ 1.2%, 미달은 옆 방향. `meters_per_tick` 실측 0.017884 — C-1, C-2 | 원인 분리 (아래) |
 | 8 | 20 m 8자 뒤 heading | ≤ 5° | ❌ 미측정. 차량 2는 20 m 8자를 못 돎(회전반경) | 선택 **C-8** — 미측정 (시간) |
@@ -51,8 +51,10 @@
 - 나머지 약 120 ms는 차 쪽: 펌웨어가 목표 속도를 `kDriveAccelMax` **0.5 m/s²**로 올리므로, 출력이 바퀴가 도는 값(띄운 상태 약 0.08)에
   닿기까지 약 100 ms가 걸리고, 그 뒤 첫 틱까지가 더해진다. 판정을 1틱으로 낮춰도 같은 값이 나와 엔코더 분해능 탓이 아니다.
 - 가속 제한을 올리면 줄지만, 시연 전날 밤 구동 특성을 바꾸지 않기로 했다(팀 결정, 12-21 00:00 무렵). 시연 뒤 과제.
-- **주의: `gate_tools.py joy`는 스틱을 놓는 순간도 동작으로 세어 "2 ms, PASS"를 낸다(바퀴를 띄우면 놓을 때 아직 돌고 있음).**
-  판정에는 [`tools/joy_rest_to_push.py`](tools/joy_rest_to_push.py)(가운데 → 밀기만, 직전 바퀴 정지만)를 썼다. `gate_tools.py`를 고칠 때 참고.
+- 12-20 밤의 `gate_tools.py joy`(`131620b`)는 스틱을 놓는 순간도 동작으로 세어 "2 ms, PASS"를 냈다(바퀴를 띄우면 놓을 때 아직 돌고 있음).
+  판정에는 [`tools/joy_rest_to_push.py`](tools/joy_rest_to_push.py)(가운데 → 밀기만, 직전 바퀴 정지만)를 썼다.
+  **`9070c7f`부터 `gate_tools.py joy`가 같은 규칙으로 센다**(노트북 구간도 출력). 합성 데이터로만 확인했으므로, 위 bag으로 한 번 돌려
+  중앙값 132 / p95 198 ms, n 16이 나오는지 확인한다.
 
 **관문 7 (오도메트리 20 m): 거리는 맞고 방향이 갈린다**
 - 거리 성분: 오도메트리가 3회 모두 실제보다 0.8–1.2% 길다(바닥 주행의 미끄러짐으로 추정. 손으로 민 C-1은 0.13% 일치).
@@ -148,7 +150,8 @@ python3 $T joy gate4_joy_1                       # 축이 다르면 --linear 1 -
 | 구동 (관문) | 16 (AUTO 구간) | 16 | 132 ms | **198 ms** ❌ | `gate4_joy_20261220_231012`, 23:12:57–23:14:32 AUTO |
 | 조향 (참고) | 18 | 18 | 85 ms | 232 ms | 같음 (왼쪽 +로 밀 때 가끔 약 230 ms) |
 
-- 지연 = 스틱이 바뀐 순간(노트북 수신)부터 엔코더가 2틱 움직이거나 바퀴 속도 > 0.05 m/s가 될 때까지.
+- 지연 = 스틱이 가운데(|축| ≤ 0.05에 0.3 s 이상)를 떠난 순간(노트북 수신)부터 엔코더가 2틱 움직이거나 바퀴 속도 > 0.05 m/s가 될 때까지.
+  0.3 s 안에 0.2 이상 밀고 LB를 누른 것만, 직전 0.3 s 동안 바퀴가 서 있던 것만 센다. 스틱을 놓는 순간은 세지 않는다.
 - 참고: 자율주행 bag의 명령 → 조향 지연은 중앙값 295 ms였다(`../04_simulation/08_bag_vs_twin.md`).
   관문 100 ms에 못 미칠 가능성이 크다. 그래도 숫자로 남긴다.
 
@@ -160,18 +163,28 @@ python3 $T joy gate4_joy_1                       # 축이 다르면 --linear 1 -
 ros2 run mitt_bench launch_inventory record gate5_real_inventory.yaml
 ros2 run mitt_bench launch_inventory check  gate5_real_inventory.yaml
 ros2 run mitt_bench launch_inventory compare \
-  <repo>/docs/03_validation/04_simulation/data/2026-12-07_twin_launch_check/twin_inventory.yaml gate5_real_inventory.yaml
+  <repo>/docs/03_validation/07_acceptance_gates/data/2026-12-21_twin_main/twin_inventory.yaml gate5_real_inventory.yaml
 ```
 
 - `compare`가 모든 차이를 허용된 네 가지(하드웨어 플러그인, 시계, ROS 도메인, 센서 데이터 출처)와 `UNEXPECTED`로 나눈다.
   `UNEXPECTED`가 0이면 통과.
-- `gate5_real_inventory.yaml`과 출력을 저장소 `docs/03_validation/04_simulation/data/`에 넣는다(S가 정리).
+- `gate5_real_inventory.yaml`과 출력을 저장소 `docs/03_validation/07_acceptance_gates/data/<날짜>_vehicle2/`에 넣는다.
 
 | 항목 | 결과 |
 |---|---|
 | check | `teleop stack is up: controllers and hardware active, topics present` |
-| 차이 개수 (허용 / UNEXPECTED) | 17 (14 / 3). 12-21 00:24, bag·EKF 없이 `stack`만 |
-| UNEXPECTED 내용 | `/mitt_dbw`(Teensy micro-ROS 노드, 하드웨어 쪽) · `/zero_sign_filter` 노드와 `/cmd_vel_mux`(12-20 `dc6c1cb`. `twist_mux.launch.py`에 있어 sim·real 둘 다 띄우지만 비교 기준 트윈 기록이 12-07 것) → **현재 `main`으로 트윈 재기록 필요**(이 노트북에는 Gazebo 없음) |
+| 차이 개수 (허용 / UNEXPECTED) | 12-07 트윈 기준: 17 (14 / 3). 12-21 00:24, bag·EKF 없이 `stack`만 |
+| UNEXPECTED 내용 (12-07 트윈 기준) | `/mitt_dbw`(Teensy micro-ROS 노드) · `/zero_sign_filter` 노드와 `/cmd_vel_mux`(12-20 `dc6c1cb`. `twist_mux.launch.py`에 있어 sim·real 둘 다 띄우지만 12-07 트윈 기록에는 없음) |
+| **현재 `main` 트윈과 다시 비교** | **15 (15 / 0) → 통과.** 아래 |
+
+**트윈 재기록과 재비교 (2026-12-21, S)**
+- 트윈: `5311c41`(현재 `main` `67e39d9` + 시뮬 설정·문서만 추가, launch 변경 없음)에서 `twin_launch_check --vehicle 2`, 화면 없이 21 s에 준비.
+  이번에는 `/zero_sign_filter`와 `/cmd_vel_mux`가 트윈에도 있다 → 두 차이가 사라짐.
+- `/mitt_dbw`: 펌웨어의 micro-ROS 노드 이름(`mitt_config.h` `kNodeName`). w13.md §1 "What is allowed to differ"는 실차의 센서 데이터 출처를
+  "the Teensy through the micro-ROS agent"로 적는다. `launch_inventory`가 `/mitt/dbw/*` 토픽은 센서 데이터로 분류했지만 노드 이름은
+  빠뜨렸던 것이라 `9070c7f`에서 고쳤다(테스트 추가). 판정 기준을 넓힌 것이 아니라 w13의 네 번째 줄에 노드 이름을 맞춘 것이다.
+- 데이터: [`data/2026-12-21_twin_main/`](data/2026-12-21_twin_main/) — `twin_inventory.yaml`, `result.txt`, `gate5_compare_vs_twin_main.txt`
+  (실차 쪽은 [`data/2026-12-20_vehicle2/gate5_real_inventory.yaml`](data/2026-12-20_vehicle2/gate5_real_inventory.yaml)).
 
 ## C-5. USB 30분 → 관문 3 (30분, 켜 두기)
 
