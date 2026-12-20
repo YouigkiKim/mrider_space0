@@ -29,14 +29,14 @@ inline core::VehicleParams Vehicle2Like() {
   return v;
 }
 
-// Vehicle 2 with the steering pot (config/vehicle_config.h, 2026-12-20): k = 35.98 deg / 489
-// counts, the raw value grows toward the left lock. A c0 in 3231..3718 is calibrated.
-inline constexpr uint16_t kPotC0 = 3505;  // the hand-set straight of the calibration sitting
+// Vehicle 2 with the steering pot (config/vehicle_config.h, 2026-12-20): k = 35.98 deg / 486
+// counts, the raw value grows toward the left lock. A c0 in 3224..3708 is calibrated.
+inline constexpr uint16_t kPotC0 = 3499;  // straight ahead by the placeholder end angles
 inline core::VehicleParams Vehicle2Pot() {
   core::VehicleParams v = Vehicle2Like();
-  v.k_deg_per_count = (15.52f - (-20.46f)) / (3719 - 3230);
-  v.raw_left = 3719;
-  v.raw_right = 3230;
+  v.k_deg_per_count = (15.52f - (-20.46f)) / (3709 - 3223);
+  v.raw_left = 3709;
+  v.raw_right = 3223;
   return v;
 }
 

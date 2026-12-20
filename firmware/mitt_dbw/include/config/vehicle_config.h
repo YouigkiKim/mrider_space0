@@ -49,30 +49,27 @@ constexpr uint32_t kVehicle = 2;  // domain ID = kDomainIdBase + kVehicle = 12 (
 constexpr SteerSensor kSteerSensor = SteerSensor::kPot;
 
 // ---- The pot (kSteerSensor = kPot) ----
-// c_L, c_R [MEASURE] 2026-12-20 on vehicle 2, pot on the front RIGHT kingpin, the raw value grows
-// toward the left lock (k > 0): bench pot_check (firmware/bench, the sketch of 9f42e42), the median
-// of each lock held still (left 3719 over 3 s, spread 2; right 3230 over 30 s and pushed hard
-// once, spread 5). The hand-set straight position read 3505. c0 is not a constant: the zero
-// service saves it (04 §9.2).
-// k [MEASURE] = (theta_L - theta_R) / (c_L - c_R) = 35.98 deg / 489 counts = 0.07358 deg/count,
+// c_L, c_R [MEASURE] 2026-12-20 13:56 on vehicle 2, after the pot mount was re-fixed: pot on the
+// front RIGHT kingpin, the raw value grows toward the left lock (k > 0). Bench pot_check with
+// firmware/bench/tools/steer_pot_calib.py --kingpin right, the median of 1 s at each lock held
+// pushed (left 3709, spread 5; right 3223, spread 5). The rough hand-set straight read 3421 and is
+// not used: c0 is not a constant, the zero service saves it (04 §9.2).
+// k [MEASURE] = (theta_L - theta_R) / (c_L - c_R) = 35.98 deg / 486 counts = 0.07403 deg/count,
 // with PLACEHOLDER end angles: the front right wheel, theta_L = +15.52 deg (outer) and
 // theta_R = -20.46 deg (inner), measured 2026-11-28 by the simulation team from lines drawn along
 // the wheel and trigonometry, not with an angle gauge (ros2_ws/src/mitt_description/config/
 // vehicles/vehicle2.yaml from c0b4828). TODO [MEASURE]: the end angles with an angle gauge
 // (calibration.md §1.2), then k again.
-//   - Valid geometry (theta_L > 0 > theta_R) for a stored c0 in 3231..3718.
-//   - The end angles fit c0 = 3508; the hand-set straight 3505 is 0.2 deg from it. With c0 = 3505
-//     the ends come out at +15.75 / -20.23 deg, k per side 0.0725 / 0.0744 (2.6 % apart):
-//     firmware/bench/tools/steer_pot_calib.py compute(), no warning. The pot turns ~301 deg over
-//     0..4095 (|k| x 4096).
-//   - The 2026-12-19 sitting (c_L 3714, c_R 3189, c0 3461; k 0.06853) had k per side 20 % apart.
-//     Today the left lock read the same (+5 counts) but the right lock 41 counts higher, so that
-//     right lock, or play in the pot coupling, was off. A stored c0 of ~3412 (zero service,
-//     wheels set by hand) made the left lock read +21 deg, above theta_L + kAngleRangeMarginDeg:
-//     FAULT_ENCODER at full left. Re-zero with the service, wheels straight.
-constexpr float kSteerPotDegPerCount = (15.52f - (-20.46f)) / (3719 - 3230);
-constexpr uint16_t kSteerPotRawLeft = 3719;
-constexpr uint16_t kSteerPotRawRight = 3230;
+//   - Valid geometry (theta_L > 0 > theta_R) for a stored c0 in 3224..3708.
+//   - The end angles fit c0 = 3499. A ruler-straight c0 far from 3499 means the placeholder end
+//     angles are off, not the pot. The pot turns ~303 deg over 0..4095 (|k| x 4096).
+//   - History: the earlier 2026-12-20 sitting read c_L 3719, c_R 3230 (k 0.07358), the
+//     2026-12-19 sitting c_L 3714, c_R 3189 (k per side 20 % apart, right lock off). The re-fixed
+//     mount moved both locks by 7-10 counts (< 0.8 deg). A stored c0 from before the re-fix must
+//     be zeroed again with the wheels straight.
+constexpr float kSteerPotDegPerCount = (15.52f - (-20.46f)) / (3709 - 3223);
+constexpr uint16_t kSteerPotRawLeft = 3709;
+constexpr uint16_t kSteerPotRawRight = 3223;
 
 // ---- The AS5600 (kSteerSensor = kAs5600), placeholders kept for the original path ----
 // k [MEASURE] 04 §4.1. TODO [MEASURE]: k = (theta_L - theta_R) / (c_L - c_R) from bench
@@ -158,7 +155,7 @@ constexpr bool kSteerSensorUsed = true;
 // 1500 us turns the wheels RIGHT. Layer B shows it (transmitter CH1 right, a longer pulse, turns
 // the wheels right, as intended), and so did the first arm (stage 4, eafda41): the loop's
 // shorter pulse (target to the right) turned the wheels left and the runaway check latched. The
-// pot sign (+ = left) is right: the left lock is raw 3719, and a left turn pushed by hand read
+// pot sign (+ = left) is right: the left lock is raw 3709 (3719 before the re-fix), and a left turn pushed by hand read
 // +10.7 deg with the IMU yawing left (2026-12-20). Swapping the motor wires would reverse Layer B
 // and the CH1 reading, so the pin code mirrors the steering pulse around neutral
 // (hal/pwm_out.cpp, set by app::Firmware) and every judgement keeps + effort = left. This departs from the rule "fix
