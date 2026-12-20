@@ -98,3 +98,30 @@ ros2 run mitt_bench slam_rehearsal --out $D --vehicle 2 \
 
 - 커밋 전 시험 두 번(기본 설정 88.4%, 0.6 m 88.3%)은 임시 폴더에 저장해 커밋이 남지 않아 기록에서 뺐다.
   같은 경향이다.
+
+### 실차 설정으로 다시: EKF 자이로 yaw, 0.25 m/s (2026-12-20)
+
+실차는 SLAM을 `ekf_indoor.yaml` + `ekf_gyro_yaw.yaml`(IMU 절대 yaw 끔, 자이로 각속도)과 게임패드 0.25 m/s로 돌린다
+(`ros2_ws/tools/real_car/mitt_real.sh`). 트윈도 같은 값으로 쟀다.
+
+```bash
+T=ros2_ws/tools/real_car
+D=docs/03_validation/04_simulation/data/2026-12-20_realcfg_slam
+ros2 run mitt_bench slam_rehearsal --out $D --vehicle 2 --slam-params $T/slam_near_range.yaml \
+  --ekf-params $T/ekf_gyro_yaw.yaml --speed 0.25 --timeout 240 --video ~/Videos/realcfg_slam_loop_course_2x.mp4
+```
+
+![SLAM 리허설, 실차 설정](images/realcfg_slam_rehearsal.png)
+
+| 실행 | EKF | 속도 | 벽 10 cm 이내 | 벽까지 최대 | 위치 오차 중앙값 / 최대 |
+|---|---|---|---|---|---|
+| 조립된 그대로 (`febb44e`) | 기본 | 0.5 m/s | 91.8% | 14.1 cm | 10.1 / 24.3 cm |
+| **실차 설정 (`75dffaa`)** | 자이로 yaw | 0.25 m/s | **61.1%** | 38.9 cm | **32.3 / 55.1 cm** |
+| 속도만 바꿈 (커밋 전 시험, 임시 폴더) | 기본 | 0.25 m/s | 61.1% | 43.3 cm | 32.6 / 56.9 cm |
+
+- **나빠진 원인은 EKF가 아니라 속도다.** EKF만 기본으로 둔 시험도 같은 61.1%였다.
+- **천천히 가면 트윈 SLAM이 더 나빠진다.** 직관과 반대다. 원인은 모른다. 후보: 같은 거리를 두 배 시간 동안 가면서
+  쌓이는 오도메트리 오차, slam_toolbox가 스캔을 넣는 간격(`minimum_time_interval 0.5`)과 느린 속도의 관계.
+  실차도 1층 로비에서 "벽 따라 천천히" 다시 맵핑했다가 실패했다(`ros/real-car` 개발 기록). 같은 현상인지는 가르지 않았다.
+- 트윈 SLAM 관문(95%)은 실차 설정으로 더 멀어졌다. 실차 지하 지도는 성공했으므로, 트윈 루프 코스와 실차 지하가
+  어떻게 다른지(루프 유무, 벽까지 거리)도 함께 봐야 한다.
