@@ -211,6 +211,20 @@ W 트랙 코드(`mitt_hardware`, 실차 스택)의 커밋 작성자는 김영기
 | Map loads in Nav2 unedited | 수정 없이 로드 | **통과:** 실차 지하 지도 `maps/demo_20261220`을 고치지 않고 AMCL + Nav2에 올려 약 9 m 목표에 도달(12/20 17:43–18:00), 자율주행 bag 2개에서 목표 3개 중 2개 도달(남은 1개는 링크 끊김으로 ESTOP, §4.7). 같은 지도로 만든 지하 트윈에서도 같은 목표 모두 도달 | 실차 수동 리허설 1회 + 자율주행 2회 | `mitt_real.sh demo`, 펌웨어 `96db352`, 속도 제한 0.25 m/s | [mitt_hardware 검증](../../03_validation/06_ros_stack/01_mitt_hardware.md), [08_bag_vs_twin.md](../../03_validation/04_simulation/08_bag_vs_twin.md) |
 | All numbers recorded in `docs/build/` | 관문 숫자를 `docs/build/`에 | **하지 않음:** 팀 규칙상 교수님 원본 문서(`docs/build/`)는 고치지 않고, 관문 숫자와 절차·조건을 팀 검증 문서에 모았다 | — | — | [01_vehicle2_gates.md](../../03_validation/07_acceptance_gates/01_vehicle2_gates.md), `docs/03_validation/` |
 
+**실차 지하 지도 (2026-12-20, `maps/demo_20261220`):** SLAM 관문 행과 "Map loads in Nav2" 행의 지도다.
+
+![실차 지하 지도를 AMCL + Nav2에 올린 RViz 화면 (2026-12-20)](images/vehicle2_basement_map_rviz_20261220.jpg)
+
+*실차 RViz(`mitt_real_monitor.rviz`), 고정 프레임 `map`, 화면을 약 90° 돌려 복도가 세로로 보인다(격자 1 m). 진한 보라 점은 지도의 막힌 칸,
+하늘색·보라 띠는 Nav2 global costmap의 장애물 팽창, 아래쪽 차 주변의 초록 점은 AMCL 입자, 빨간 점은 LiDAR `/scan`이다.*
+
+- **지도:** slam_toolbox로 만들고(12/20 14:55) 저장했다(`6ec2309`). 해상도 0.05 m, 600 × 443칸. 길이 약 15 m·폭 약 2.75 m 복도 끝에
+  약 7.7 × 9.4 m 방이 붙은 모양이다(지도 파일의 빈 칸에서 잰 값).
+- **고리가 없다.** 복도에서 방으로 갔다가 같은 길로 돌아오는 지도라, 관문의 "≥ 30 m 고리 닫힘"은 이 지도로 보일 수 없다(1층 로비 시도는 §4.9).
+- 벽은 한 겹으로 그려졌다. 1층 로비 2회차의 두 겹 벽(§4.9)과 다르다. 같은 벽 10 cm 일치는 재지 않았다.
+- 차 주변 입자가 약 1.5 m 범위로 모였고(그림 눈금으로 읽은 값) `/scan`이 지도 벽과 겹친다. AMCL이 지도 위에서 위치를 잡은 상태다.
+- 이 지도를 **고치지 않고** AMCL + Nav2에 올렸고(관문 "Map loads in Nav2" 통과), 같은 지도의 막힌 칸으로 지하 트윈 월드를 만들었다(§2 S).
+
 Nav2 목표 (관문 아님, 시연 3단계 리허설, 트윈): 저장한 지도에서 목표 5개 모두 도달, 허용오차 0.6 m에서 목표 38–52 cm 앞에 정지,
 벽까지 최소 23 cm. 커밋 `2db8dc7`, [06_nav2_rehearsal.md](../../03_validation/04_simulation/06_nav2_rehearsal.md).
 조립된 그대로의 트윈도 5/5 (`febb44e`).
