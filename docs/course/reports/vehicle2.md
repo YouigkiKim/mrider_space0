@@ -156,7 +156,7 @@ coast-down 거리, 장비판·센서 마스트 문서. 저장소 어느 브랜�
 | 실차 LiDAR·카메라 bring-up (PR #7) | `ros2_ws/src/rplidar_ros` 소스 빌드, udev `/dev/mitt_lidar` | apt의 `rplidar_ros` 2.1.4가 우리 LiDAR(펌웨어 1.20)에서 죽어 소스 빌드로 바꿈. [01_lidar_camera_bringup.md](../../03_validation/05_sensors/01_lidar_camera_bringup.md) |
 | 조립된 그대로의 트윈 (PR #11) | `vehicle2.yaml`: 차체 0.90 × 0.51 m, 타이어 6.5 cm, LiDAR 스캔면 0.415 m (12/20 실측) | 트윈 LiDAR도 실차처럼 차체 일부를 본다. 실차 설정을 트윈에 그대로 거는 옵션을 넣음: `slam.launch.py slam_params`, `ekf.launch.py ekf_params`, `slam_rehearsal --speed`, `nav2_rehearsal --nav-speed` |
 | 실제 장소의 트윈 (PR #11) | `mitt_bench make_map_world`, `mitt_sim/config/courses/basement_demo*`, `nav2_rehearsal --world` | 원본에 없음. 실차 SLAM 지도의 막힌 칸을 벽 상자 634개로 바꾼 지하 월드. 월드 좌표 = 지도 좌표. [07_basement_twin.md](../../03_validation/04_simulation/07_basement_twin.md) |
-| 실차 관문 체크리스트와 bag 분석 | [01_vehicle2_gates.md](../../03_validation/07_acceptance_gates/01_vehicle2_gates.md), `tools/gate_tools.py`(`usb`, `rollout`, `straight`, `joy`, `loop`) | 원본에 없음. 차에서 실험 순서·기록표를 한 문서로 만들고, bag에서 관문 숫자를 바로 냄. 실차 측정은 YouigkiKim(12/20 밤), 트윈 재기록과 비교는 S |
+| 실차 관문 체크리스트와 bag 분석 | [01_vehicle2_gates.md](../../03_validation/07_acceptance_gates/01_vehicle2_gates.md), `tools/gate_tools.py`(`usb`, `rollout`, `straight`, `joy`, `loop`) | 원본에 없음. 차에서 실험 순서·기록표를 한 문서로 만들고, bag에서 관문 숫자를 바로 냄. 실차 측정은 김영기(12/20 밤), 트윈 재기록과 비교는 김석재 |
 | 실차 자율주행 bag 대 지하 트윈 | [08_bag_vs_twin.md](../../03_validation/04_simulation/08_bag_vs_twin.md) | 12/20 실차 bag 두 개의 출발점·목표를 트윈에서 그대로 재생. 실차 대비 트윈: 도달 시간 −7 / +4%, 경로 길이 −1 / +6%, 후진 거리 +5 / +11%. run 2의 두 번째 목표는 실차가 링크 끊김(5.56 s)으로 ESTOP, 트윈은 도달 |
 | 문서 | `docs/01_development/04_simulation/`, `docs/02_guide/04_simulation/`, `docs/03_validation/04_simulation/` | |
 
@@ -290,7 +290,7 @@ Merge ladder, as it happened:
      가변저항 축을 오른쪽 앞 킹핀 윗끝에 커플러로 물려 **바퀴와 함께 돌게** 하고, 몸체는 브래킷에 고정했다(마운트 정다훈, 장착·배선 이민원).
      AS5600 케이블을 그대로 썼다(와이퍼 → 핀 18). 자석과 간격이 없어 위의 문제가 원리적으로 사라진다.
   2. 신호 기판 R2(SDA 4.7 kΩ 풀업)를 잘랐다. 남겨 두면 와이퍼를 3.3 V 쪽으로 끌어 곡선이 휜다(10 kΩ 가변저항 가운데에서 2048 대신 약 2750).
-  3. 벤치 스케치 `pot_check`(`9f42e42`, 같은 날 22:13)로 배선과 읽기를 확인했다: 전 범위 0..4093, 정지 잡음 2–4 counts. (Leem1nwon)
+  3. 벤치 스케치 `pot_check`(`9f42e42`, 같은 날 22:13)로 배선과 읽기를 확인했다: 전 범위 0..4093, 정지 잡음 2–4 counts. (이민원)
   4. 본 펌웨어에 넣었다(`bffc9c4`). 각도 센서가 검증될 때까지는 센서 없이 arm하게 했다(`77f87e6`, `kSteerSensorUsed = false`).
      effort 상한이 0인 stage 3에서만 안전하다. (김영기)
   5. 재보정과 각도 경로 확인 뒤 `kSteerSensorUsed`를 다시 켰다(`1ee33c6`, 12/20). 읽기 → 각도 → 위치 루프 → 모터의 전체 경로는
@@ -499,7 +499,7 @@ Merge ladder, as it happened:
 
 ## 5. Reproduction
 
-**트윈 (S 트랙 결과):** 모든 명령은 저장소 루트에서, `vehicle 2`가 기본값이다. 시뮬레이터 시간이라 `use_sim_time`은 자동이다.
+**트윈 (S 트랙 결과, 김석재):** 모든 명령은 저장소 루트에서, `vehicle 2`가 기본값이다. 시뮬레이터 시간이라 `use_sim_time`은 자동이다.
 
 1. Clone https://github.com/YouigkiKim/mrider_space0 at 머리 표의 "Fork commit".
 2. `cd ros2_ws && colcon build && cd ..`, 그리고 터미널마다 `source ros2_ws/setup_env.sh` (RMW를 FastRTPS로 고정. 빠뜨리면 토픽이 안 보인다).
@@ -569,13 +569,13 @@ What a reader outside the track got stuck on when they followed this:
   - E-stop을 누른 채 차를 밀면 엔코더 틱이 세지지 않았다. E-stop을 풀고 SwC KILL로 밀었다(체크리스트에 반영).
   - 10 m 줄자가 없어 8 m로 쟀다.
   - `gate_tools.py joy`가 스틱을 놓는 순간도 세어 "2 ms, PASS"를 냈다. 따로 만든 스크립트로 판정했고, 도구는 같은 규칙으로 고쳤다(`9070c7f`).
-  - 12-07 트윈 launch 기록이 낡아 예상 밖 차이 3개가 나왔다. S가 현재 `main`으로 트윈을 다시 기록해 해결했다.
-- **S가 다른 워크트리에서 트윈 launch 검사를 다시 돌렸을 때** (12/21): `gz_ros2_control`이 그 워크트리에 빌드되어 있지 않아
+  - 12-07 트윈 launch 기록이 낡아 예상 밖 차이 3개가 나왔다. 김석재(S)가 현재 `main`으로 트윈을 다시 기록해 해결했다.
+- **김석재(S)가 다른 워크트리에서 트윈 launch 검사를 다시 돌렸을 때** (12/21): `gz_ros2_control`이 그 워크트리에 빌드되어 있지 않아
   컨트롤러 spawner가 죽었다. 메인 워크스페이스의 install을 밑에 깔아 해결했다(위 "저장소 밖" 마지막 줄).
 
 ## AI assistance
 
-- **Track S:** Claude Code (Anthropic) — `mitt_bench` 도구와 테스트 코드 작성 보조, 결과 분석 스크립트.
+- **Track S (김석재):** Claude Code (Anthropic) — `mitt_bench` 도구와 테스트 코드 작성 보조, 결과 분석 스크립트.
 - **Track C (이민원):** Claude Code (Anthropic) — `estop_relay_check`·`pot_check` 스케치, PWM 신호 경로 그림 생성 스크립트, 검증 문서와 이 리포트의 E 부분 정리 보조. 배선, 장착, 측정은 사람이 했다.
 - **Track E (김영기):** Claude Code (Anthropic) — 펌웨어(`firmware/mitt_dbw`)와 벤치 스케치, `mitt_hardware`·실차 도구, 문서 작성 보조. 커밋 메시지마다 "AI tool used: Claude Code"로 표시했다. 배선, 업로드, 실차 시험과 측정은 사람이 했다.
 - **Track W (정다훈):** Claude Code (Anthropic) — 폐루프 조향 벤치 도구와 센서 확인 도구 작성 보조(커밋 메시지에 표시). 센서 마운트 설계·장착은 사람이 했다.
