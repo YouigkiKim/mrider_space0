@@ -48,6 +48,27 @@ Teensy ──/mitt/dbw/status (best-effort, ~208 Hz)──▶ MittSystem.read() 
 | `test/test_mitt_system_loop.cpp` | 생명주기 3개. 같은 프로세스의 가짜 Teensy(전용 토픽, 도메인 77)와 configure → activate → read/write → deactivate, 모드 래치, 명령 발행자 둘 |
 | `test/test_plugin_load.cpp` | pluginlib가 `ros2_control_node`와 같은 방법으로 클래스를 찾는지 |
 
+### 노드·토픽 그래프 (데모 스택, rqt_graph 방식)
+
+차량 2에서 데모 스택(agent, stack, ekf, loc, nav2, rviz)이 떠 있을 때 실제 그래프를 덤프해 그렸다(`ros/real-car` `f5e7f7c`).
+그 뒤 추가된 `mitt_overlay`(`a5ee589`)는 RViz와 함께 격리 도메인 77에 따로 띄워 덤프하고 합쳤다(`graph.json`의 `sources`).
+타원 = 노드, 상자 = 토픽 [타입], 빨간 점선 = ros2_control 프로세스 안 연결(토픽 아님).
+rqt_graph 기본값처럼 `/rosout`, action·service 내부, TF 리스너 보조 노드는 숨겼다.
+
+![데모 스택 전체 그래프](images/ros_graph/00_overview.png)
+
+| 줌 | 그림 | 보는 것 |
+|---|---|---|
+| 1 | [DBW와 ros2_control](images/ros_graph/01_dbw_ros2_control.png) | Teensy ↔ `mitt_hardware` ↔ 컨트롤러, `/joint_states` |
+| 2 | [명령 경로](images/ros_graph/02_command_path.png) | F710·Nav2 → twist_mux → `zero_sign_filter` → 컨트롤러 |
+| 3 | [센서와 위치 추정](images/ros_graph/03_localization.png) | 라이다, EKF(`/imu/data` + 오도메트리), AMCL, map_server |
+| 4 | [Nav2](images/ros_graph/04_nav2.png) | planner·controller·costmap·velocity_smoother |
+| 5 | [RViz 텍스트 오버레이](images/ros_graph/05_overlay.png) | `mitt_overlay`가 읽는 토픽과 `/overlay/*` |
+
+- 다시 그리기(SVG도 함께 나온다):
+  `python3 dump_graph.py graph.json`(스택이 떠 있는 셸에서) → `python3 draw_graph.py graph.json .` (`images/ros_graph/` 안에서, graphviz `dot` 필요).
+  노드 하나만 나중에 더할 때는 `dump_graph.py`의 `--into`, `--only`, `--note`(스크립트 머리말).
+
 ### 고정한 버전 (이 PC, apt, 2026-12-20)
 
 | 패키지 | 버전 | 왜 중요한가 |
