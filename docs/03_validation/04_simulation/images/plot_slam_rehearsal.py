@@ -68,7 +68,7 @@ err = [100 * math.hypot(float(r['slam_x']) - float(r['x']), float(r['slam_y']) -
 bx.plot(t, err, color='#0A84C8', lw=1.6)
 bx.axhline(10, color='black', lw=1.2, ls=(0, (5, 3)))
 bx.text(t[-1], 10.3, '10 cm', ha='right', va='bottom', fontsize=10.5)
-bx.set_ylim(0, 12)
+bx.set_ylim(0, max(12, 1.1 * max(err)))   # 12 cm unless the run goes past it
 bx.set_xlabel('시간 [s] (sim)')
 bx.set_ylabel('SLAM 위치 오차 [cm]')
 pe = s['slam_pose_error']['position_m']
