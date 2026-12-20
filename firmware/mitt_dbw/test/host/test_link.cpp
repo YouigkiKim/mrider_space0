@@ -110,19 +110,21 @@ void test_first_sync_has_three_tries() {
   CHECK(fsm.drops() == 0);
 }
 
-void test_connected_pings_every_second_and_three_failures_drop() {
+void test_connected_pings_every_second_and_ten_failures_drop() {
+  static_assert(config::kPingFailLimit == 10, "this test walks through 10 failures");
   SessionFsm fsm(kSteps);
   uint64_t now = 0;
   Connect(fsm, now);
   const uint64_t t0 = now;
   CHECK(Pass(fsm, t0, true) == LinkAction::kSpin);
-  CHECK(Pass(fsm, t0 + 1000 * kMs, true, false) == LinkAction::kPingConnected);
-  CHECK(Pass(fsm, t0 + 2000 * kMs, true, false) == LinkAction::kPingConnected);
-  CHECK(fsm.connected());
-  CHECK(Pass(fsm, t0 + 3000 * kMs, true, false) == LinkAction::kPingConnected);
+  for (uint64_t i = 1; i < 10; ++i) {
+    CHECK(Pass(fsm, t0 + i * 1000 * kMs, true, false) == LinkAction::kPingConnected);
+    CHECK(fsm.connected());
+  }
+  CHECK(Pass(fsm, t0 + 10000 * kMs, true, false) == LinkAction::kPingConnected);
   CHECK(fsm.state() == LinkState::kDestroying);
   CHECK(fsm.drops() == 1);
-  CHECK(Pass(fsm, t0 + 3001 * kMs, true) == LinkAction::kDestroy);
+  CHECK(Pass(fsm, t0 + 10001 * kMs, true) == LinkAction::kDestroy);
   CHECK(fsm.state() == LinkState::kWaitingAgent);
 }
 
@@ -336,7 +338,7 @@ int main() {
   RUN_TEST(test_arm_during_creating_destroys_without_a_drop);
   RUN_TEST(test_creation_failure_destroys_without_a_drop);
   RUN_TEST(test_first_sync_has_three_tries);
-  RUN_TEST(test_connected_pings_every_second_and_three_failures_drop);
+  RUN_TEST(test_connected_pings_every_second_and_ten_failures_drop);
   RUN_TEST(test_one_ping_failure_is_forgiven_by_the_next_success);
   RUN_TEST(test_sync_every_10_s_and_two_failures_drop);
   RUN_TEST(test_requested_sync_runs_on_the_next_connected_pass);

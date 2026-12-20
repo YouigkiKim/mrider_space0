@@ -432,9 +432,16 @@ constexpr int kPingTimeoutWaitingMs = 3;           // [POLICY]   timeout 3 ms (Â
                                                    //   may wait ~2 x 3 + 1 ms, uros/session.h)
 constexpr uint32_t kPingPeriodConnectedMs = 1000;  // [POLICY] CONNECTED: ping every 1 s,
 constexpr int kPingTimeoutConnectedMs = 10;        // [POLICY]   at most 10 ms (MS10);
-constexpr uint8_t kPingFailLimit = 3;              // [POLICY]   3 failures in a row: drop
-constexpr int kEntityTimeoutMs = 20;               // [POLICY] one entity per loop pass, <= 20 ms
+constexpr uint8_t kPingFailLimit = 10;             // [POLICY]   10 failures in a row: drop
+constexpr int kEntityTimeoutMs = 50;               // [POLICY] one entity per loop pass, <= 50 ms
                                                    //   per XRCE request (a publisher is 3)
+// kPingFailLimit 3 -> 10 and kEntityTimeoutMs 20 -> 50, 2026-12-20 [POLICY]: on vehicle 2 the
+// session dropped 5 times in 50 min (07:51-08:39) while the laptop ran SLAM/AMCL/Nav2/RViz (load
+// average up to 15.7). Each drop was the firmware closing the session after 3 missed 10 ms pings
+// while the car drove normally (no STALL), and reconnecting then failed at entity creation for
+// 14-133 tries. 10 misses (10 s at 1 Hz) ride out a load spike; a real loss still stops the car in
+// AUTO within kCommandStaleMs. Creation runs only in ESTOP-NEUTRAL, so a 150 ms step (3 x 50 ms)
+// never lands on a driving tick and stays under the 250 ms watchdog.
 constexpr int kFirstSyncTimeoutMs = 20;            // [POLICY] first time sync (last CREATING
 constexpr uint8_t kFirstSyncTries = 3;             // [POLICY]   step): 20 ms, up to 3 tries
 constexpr uint32_t kSyncPeriodMs = 10000;          // [POLICY] periodic sync every 10 s,
