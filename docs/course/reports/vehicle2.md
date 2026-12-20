@@ -211,6 +211,14 @@ W 트랙 코드(`mitt_hardware`, 실차 스택)의 커밋 작성자는 김영기
 | Map loads in Nav2 unedited | 수정 없이 로드 | **통과:** 실차 지하 지도 `maps/demo_20261220`을 고치지 않고 AMCL + Nav2에 올려 약 9 m 목표에 도달(12/20 17:43–18:00), 자율주행 bag 2개에서 목표 3개 중 2개 도달(남은 1개는 링크 끊김으로 ESTOP, §4.7). 같은 지도로 만든 지하 트윈에서도 같은 목표 모두 도달 | 실차 수동 리허설 1회 + 자율주행 2회 | `mitt_real.sh demo`, 펌웨어 `96db352`, 속도 제한 0.25 m/s | [mitt_hardware 검증](../../03_validation/06_ros_stack/01_mitt_hardware.md), [08_bag_vs_twin.md](../../03_validation/04_simulation/08_bag_vs_twin.md) |
 | All numbers recorded in `docs/build/` | 관문 숫자를 `docs/build/`에 | **하지 않음:** 팀 규칙상 교수님 원본 문서(`docs/build/`)는 고치지 않고, 관문 숫자와 절차·조건을 팀 검증 문서에 모았다 | — | — | [01_vehicle2_gates.md](../../03_validation/07_acceptance_gates/01_vehicle2_gates.md), `docs/03_validation/` |
 
+**원자료(bag) 위치:** 관문 측정 bag(`gate3_usb30_*`, `gate4_joy_*`, `gate7_rollout_*`, `gate7_straight_*`)은 측정한 데모 노트북의 `~/gate_bags/`에 있고,
+저장소에는 분석 출력만 넣었다([01_vehicle2_gates.md](../../03_validation/07_acceptance_gates/01_vehicle2_gates.md) "측정 결과").
+지하 자율주행 bag 2개(`mitt_v2_auto_20261220_203656`, `_205212`, 각 약 77 MB)는 데모 노트북과 S 트랙 PC에 있다([08_bag_vs_twin.md](../../03_validation/04_simulation/08_bag_vs_twin.md)).
+트윈 결과는 모두 `docs/03_validation/04_simulation/data/`에 커밋되어 있다.
+
+**시연 구역과 지도:** 공지는 1층 로비의 한 구역을 지도로 만들라고 한다. 우리는 로비 맵핑에 세 번 실패해(§4.9)
+**로비 지도가 없고, 지하 복도 지도로 Nav2를 보였다.** 지하 지도는 고리가 없다.
+
 **실차 지하 지도 (2026-12-20, `maps/demo_20261220`):** SLAM 관문 행과 "Map loads in Nav2" 행의 지도다.
 
 ![실차 지하 지도를 AMCL + Nav2에 올린 RViz 화면 (2026-12-20)](images/vehicle2_basement_map_rviz_20261220.jpg)
@@ -419,7 +427,8 @@ Merge ladder, as it happened:
 
 ### 4.9 1층 로비 SLAM이 세 번 모두 고리를 닫지 못함
 
-- **Observed:** 12/20 1층 로비 맵핑 3회. 1회: 오도메트리는 출발점에서 0.49 m 안으로 돌아왔는데 SLAM `map→odom`이 19 m·24.6° 틀어짐.
+- **Observed:** 12/20 1층 로비(정몽구미래자동차연구센터, 시연 장소) 맵핑 3회. **구역:** 로비 오른쪽 복도에서 출발해 로비 벽을 따라 한 바퀴 돌아
+  출발점으로 돌아오는 경로. 구역의 경계와 치수는 기록하지 않았다. 1회: 오도메트리는 출발점에서 0.49 m 안으로 돌아왔는데 SLAM `map→odom`이 19 m·24.6° 틀어짐.
   2회: 최대 거리 12 → 16 m로 늘려도 18.5 m·−76°, 벽이 두 겹. 3회: IMU 재초기화(§4.8)로 판단 불가.
 - **Subsystem:** SLAM(slam_toolbox)과 장소. 오도메트리는 닫혔으므로 스캔 맞추기 쪽이다.
 - **Evidence:** 로비 벽이 LiDAR `max_laser_range` 12 m보다 멀고, 사람·잡동사니가 많고, 회전이 빨랐다(`755bbb9`, `3c8cefa`, 실패 지도는 `backup/2026-12-20`).
