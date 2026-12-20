@@ -92,14 +92,17 @@ run() {  # exec the command, or print it with MITT_DRY_RUN=1
   exec "$@"
 }
 
-wait_topic() {  # $1 = topic, $2 = what to tell the user while waiting
+wait_topic() {  # $1 = topic, $2 = what to tell the user while waiting, $3.. = QoS options
   [ "${MITT_DRY_RUN:-0}" = 1 ] && return 0
-  local n=0
-  until timeout 3 ros2 topic echo --once --qos-reliability best_effort "$1" >/dev/null 2>&1; do
+  local n=0 topic="$1" why="$2"
+  shift 2
+  local qos=("$@")
+  [ ${#qos[@]} = 0 ] && qos=(--qos-reliability best_effort)
+  until timeout 3 ros2 topic echo --once "${qos[@]}" "${topic}" >/dev/null 2>&1; do
     n=$((n + 1))
-    if [ $((n % 5)) = 1 ]; then say "waiting for $1 ($2)"; fi
+    if [ $((n % 5)) = 1 ]; then say "waiting for ${topic} (${why})"; fi
   done
-  say "$1 is up"
+  say "${topic} is up"
 }
 
 pkg_file() { echo "$(ros2 pkg prefix "$1")/share/$1/$2"; }
@@ -169,7 +172,8 @@ case "${role}" in
     ;;
   nav2)
     title "5 nav2"; ros_env
-    wait_topic /map "role slam or loc"
+    # map_server publishes /map once, transient_local: a volatile echo would wait forever
+    wait_topic /map "role slam or loc" --qos-durability transient_local --qos-reliability reliable
     run ros2 launch mitt_navigation nav2.launch.py vehicle:="${MITT_VEHICLE}" use_sim_time:=false
     ;;
   limits)
@@ -179,12 +183,28 @@ case "${role}" in
           ros2 param get /velocity_smoother max_velocity >/dev/null 2>&1; do
       say "waiting for Nav2 (role nav2)"; sleep 3
     done
-    ros2 param set /controller_server FollowPath.desired_linear_vel "${NAV_V}"
-    ros2 param set /controller_server FollowPath.regulated_linear_scaling_min_speed 0.15
-    ros2 param set /velocity_smoother max_velocity "[${NAV_V}, 0.0, 1.0]"
-    ros2 param set /velocity_smoother min_velocity "[-${NAV_V}, 0.0, -1.0]"
-    ros2 param set /teleop_twist_joy_node scale_angular_turbo.yaw "${TELEOP_W}"
-    say "Nav2 capped at ${NAV_V} m/s, stick turbo yaw ${TELEOP_W}. Ready: SwC KILL -> MANUAL -> AUTO."
+    # One call can hang while Nav2 is still busy (2026-12-20 15:25: the first set returned and the
+    # second never did, so the velocity smoother kept 0.6 m/s). Each set gets 10 s and 3 tries,
+    # and a failure is reported instead of silently leaving a default.
+    pset() {
+      local i
+      for i in 1 2 3; do
+        timeout 10 ros2 param set "$@" >/dev/null 2>&1 && { say "set $*"; return 0; }
+        say "retry $i: $*"
+      done
+      say "FAILED: $*  (set it by hand before driving)"; return 1
+    }
+    ok=0
+    pset /controller_server FollowPath.desired_linear_vel "${NAV_V}" || ok=1
+    pset /controller_server FollowPath.regulated_linear_scaling_min_speed 0.15 || ok=1
+    pset /velocity_smoother max_velocity "[${NAV_V}, 0.0, 1.0]" || ok=1
+    pset /velocity_smoother min_velocity "[-${NAV_V}, 0.0, -1.0]" || ok=1
+    pset /teleop_twist_joy_node scale_angular_turbo.yaw "${TELEOP_W}" || ok=1
+    if [ "${ok}" = 0 ]; then
+      say "Nav2 capped at ${NAV_V} m/s, stick turbo yaw ${TELEOP_W}. Ready: SwC KILL -> MANUAL -> AUTO."
+    else
+      say "NOT all limits are set: see FAILED above"; exit 1
+    fi
     ;;
   rviz)
     title "7 rviz"; ros_env
