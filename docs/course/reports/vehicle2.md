@@ -1,7 +1,7 @@
 # Vehicle 2 — Final Report
 
 > [!WARNING]
-> **작성 중 (2026-12-19 초안).** `[TODO: …]`로 표시한 칸은 해당 트랙이 채운다.
+> **작성 중 (2026-12-20 갱신).** `[TODO: …]`로 표시한 칸은 해당 트랙이 채운다.
 > 제출 마감은 **12/21 13:00 KST**, 그 시점의 fork 상태가 채점된다
 > ([공지 §5](../announcements/2026-12-21-final-demo.md#5-deliverables-and-deadlines)).
 
@@ -30,8 +30,8 @@
 |---|---|---|---|
 | **Electrical & Firmware (E)** | Teensy 4.1 DBW 펌웨어(`firmware/`) · `DbwCommand`/`DbwStatus`를 micro-ROS로 실제 주고받기 · failsafe matrix를 바퀴를 띄운 채 시연 · Teensy에서 IMU `/imu/data` ≥ 100 Hz · [build step 4](../../build/04-firmware.md) 검증 | `/mitt/dbw/status` ≥ 50 Hz · 30분 USB 끊김 0 · RC override 두 층(Layer A·B) 시연 | 순정 ECU 손상으로 STOCK 복귀 경로를 잃음 (§4.3). **조향각 센서를 AS5600(자석)에서 가변저항으로 바꿈** (§4.2). 원본 ADR이 정해 둔 대안이다(`dbw.md` §6). [TODO(E)] |
 | **Chassis & Measurement (C)** | 차체 분해, 조향 기어모터 마운트, 조향각 센서, 구동 엔코더, 장비판, 센서 마스트 · **실측한 `vehicle2.yaml`** · 검증 V1–V3 · [build step 2](../../build/02-mechanical.md) 검증 · 보정 상수 기록 | 다른 트랙이 쓰는 실측값(트윈 대 실차 10%의 입력) | `vehicle2.yaml` 실측 완료(휠베이스, 윤거, 바퀴 반지름, 최소 회전반경, 조향 한계). [TODO(C)] |
-| **Simulation & Validation (S)** | 실제 시험 장소에 맞춘 파라메트릭 월드 · 관문 측정 도구 `mitt_bench` · 린터가 아닌 기능·launch 테스트 · CI에서 ROS 빌드와 테스트 · 실차와 트윈 10% 이내 | `colcon build && colcon test`(린터 아닌 테스트) · 트윈 대 실차 10% · 같은 launch | 시험 장소를 미리 알 수 없어 루프 코스를 파라메트릭으로 만듦. 실차 쪽 `mitt_hardware`가 없어 같은 도구로 실차를 재는 절반은 하지 못함 |
-| **Software & Autonomy (W)** | **`mitt_hardware`** (실차 `ros2_control` 플러그인) · `DbwStatus`로 오도메트리 노드(자전거 모델) · 인식 패키지 · RViz 설정 · 실측 기하로 Nav2 재조정 | 같은 launch(플러그인만 다름) · 조이스틱→바퀴 지연 ≤ 100 ms p95 · 오도메트리(20 m 직선 ≤ 2%, 8자 ≤ 5°) · SLAM(≥ 30 m 루프, 벽 10 cm) | `mitt_hardware`는 2026-12-19 현재 fork에 없음. [TODO(W)] |
+| **Simulation & Validation (S)** | 실제 시험 장소에 맞춘 파라메트릭 월드 · 관문 측정 도구 `mitt_bench` · 린터가 아닌 기능·launch 테스트 · CI에서 ROS 빌드와 테스트 · 실차와 트윈 10% 이내 | `colcon build && colcon test`(린터 아닌 테스트) · 트윈 대 실차 10% · 같은 launch | 시험 장소를 미리 알 수 없어 루프 코스를 파라메트릭으로 만듦. 실차가 지하를 맵핑한 뒤(12/20)에는 **그 지도로 실제 장소의 트윈**을 만듦. `mitt_hardware`가 12/20에야 들어와 같은 도구로 실차를 재는 절반은 하지 못함 |
+| **Software & Autonomy (W)** | **`mitt_hardware`** (실차 `ros2_control` 플러그인) · `DbwStatus`로 오도메트리 노드(자전거 모델) · 인식 패키지 · RViz 설정 · 실측 기하로 Nav2 재조정 | 같은 launch(플러그인만 다름) · 조이스틱→바퀴 지연 ≤ 100 ms p95 · 오도메트리(20 m 직선 ≤ 2%, 8자 ≤ 5°) · SLAM(≥ 30 m 루프, 벽 10 cm) | `mitt_hardware`는 2026-12-20 PR #10으로 `main`에 들어옴. [TODO(W)] |
 
 ## 2. Implementation
 
@@ -89,7 +89,7 @@ AS5600이 실패했을 때 쉬운 길은 차 밖에서 조향각을 재는 것�
 
 ### Simulation & Validation
 
-SeokJaeKim이 만들었다. 팀 PR #2, #4, #5, #6, #7, #8, #9 (모두 `main`에 병합, 머지 커밋 유지).
+SeokJaeKim이 만들었다. 팀 PR #2, #4, #5, #6, #7, #8, #9, #11 (모두 `main`에 병합, 머지 커밋 유지).
 
 | 만든 것 | 위치 | 설계 문서와 다른 점 |
 |---|---|---|
@@ -98,12 +98,14 @@ SeokJaeKim이 만들었다. 팀 PR #2, #4, #5, #6, #7, #8, #9 (모두 `main`에 
 | 측정 도구 `mitt_bench` | `ros2_ws/src/mitt_bench/` | 원본에 없던 패키지. `sim_vs_real`, `make_course`, `drive_course`, `twin_launch_check`, `launch_inventory`, `record_course`, `map_quality`, `slam_rehearsal`, `odometry_rehearsal`, `nav2_rehearsal`. 측정 도구는 모두 `summary.yaml`에 그때의 커밋 해시를 남긴다 |
 | 기능 테스트 + CI | `ros2_ws/src/mitt_bench/test/` (59개), `.github/workflows/workspace.yml`의 `functional tests (mitt_bench)` 단계 | 전체 `colcon test` 대신 린터가 아닌 테스트만 CI 관문으로 씀 (§3 첫 행) |
 | 실차 LiDAR·카메라 bring-up (PR #7) | `ros2_ws/src/rplidar_ros` 소스 빌드, udev `/dev/mitt_lidar` | apt의 `rplidar_ros` 2.1.4가 우리 LiDAR(펌웨어 1.20)에서 죽어 소스 빌드로 바꿈. [01_lidar_camera_bringup.md](../../03_validation/05_sensors/01_lidar_camera_bringup.md) |
+| 조립된 그대로의 트윈 (PR #11) | `vehicle2.yaml`: 차체 0.90 × 0.51 m, 타이어 6.5 cm, LiDAR 스캔면 0.415 m (12/20 실측) | 트윈 LiDAR도 실차처럼 차체 일부를 본다. 실차 설정을 트윈에 그대로 거는 옵션을 넣음: `slam.launch.py slam_params`, `ekf.launch.py ekf_params`, `slam_rehearsal --speed`, `nav2_rehearsal --nav-speed` |
+| 실제 장소의 트윈 (PR #11) | `mitt_bench make_map_world`, `mitt_sim/config/courses/basement_demo*`, `nav2_rehearsal --world` | 원본에 없음. 실차 SLAM 지도의 막힌 칸을 벽 상자 634개로 바꾼 지하 월드. 월드 좌표 = 지도 좌표. [07_basement_twin.md](../../03_validation/04_simulation/07_basement_twin.md) |
 | 문서 | `docs/01_development/04_simulation/`, `docs/02_guide/04_simulation/`, `docs/03_validation/04_simulation/` | |
 
 ### Software & Autonomy
 
-[TODO(W)] 참고: `mitt_hardware` 패키지는 fork의 어느 브랜치에도 없다(2026-12-19 확인). 그래서
-`real.launch.py`가 실차에서 뜨지 않는다.
+[TODO(W)] 참고: `mitt_hardware`와 실차 스택은 2026-12-20 PR #10(`ros/real-car`)으로 `main`에 들어왔다. 검증은
+[mitt_hardware 검증](../../03_validation/06_ros_stack/01_mitt_hardware.md).
 
 ## 3. Results
 
@@ -111,19 +113,27 @@ SeokJaeKim이 만들었다. 팀 PR #2, #4, #5, #6, #7, #8, #9 (모두 `main`에 
 
 | Gate | Target | Measured | Trials | Procedure and conditions | Raw data |
 |---|---|---|---|---|---|
-| `colcon build && colcon test` | clean, non-linter tests | build 통과. **린터가 아닌 테스트: `mitt_bench` 59/59 통과.** **Clean은 아님:** 전체 184개 중 린터 57개 실패(`mitt_bringup` flake8 16·pep257 8, `mitt_description` pep257 28, `mitt_navigation` flake8 4·pep257 1)와 그 묶음 결과 5개. 모두 교수님 원본 파일 4개의 스타일 검사이고 동작과 무관하다(→ 아래 실패 분석 "린터 57개 실패") | 2026-12-19 `34d19be`에서 1회. CI는 PR마다 | `colcon build && colcon test && colcon test-result --all` (Humble). CI는 `functional tests (mitt_bench)` 단계 | `ros2_ws/build/*/test_results/`, CI 로그 (PR #2–#9). [TODO: 제출 커밋이 `34d19be`와 다르면 다시 실행] |
+| `colcon build && colcon test` | clean, non-linter tests | build 통과. **린터가 아닌 테스트는 모두 통과:** `mitt_bench` 59/59, `mitt_hardware` gtest 40/40. **Clean은 아님:** 전체 234개 중 실패 66개 = 린터 59개 + 그 묶음 결과 7개. 린터 59개 중 57개는 교수님 원본 파일 4개의 스타일 검사(→ 아래 "린터 57개 실패"), 2개는 팀이 12/20에 넣은 `mitt_control/scripts/zero_sign_filter.py`(copyright, pep257). 모두 동작과 무관 | 2026-12-20 `67e39d9`(`main`)에서 1회. CI는 PR마다 | `colcon build && colcon test && colcon test-result --all` (Humble, `gz_ros2_control`·`rplidar_ros` 제외). CI는 `functional tests (mitt_bench)` 단계 | `ros2_ws/build/*/test_results/`, CI 로그. [TODO: 제출 커밋이 `67e39d9`와 다르면 다시 실행] |
 | `/mitt/dbw/status` rate | ≥ 50 Hz | **208.2 Hz** (가변저항 펌웨어). [TODO(E): 최종 펌웨어로 다시 재면 갱신] | 1회 | 실차, `ros2 topic hz /mitt/dbw/status`, 2026-12-19, `bffc9c4` | `docs/03_validation/01_firmware/04_steer_pot.md` §3.1 #3 (브랜치 `firmware/steer-pot`) |
 | USB session dropouts | 0 over ≥ 30 min | [TODO(E)] | | | |
 | Joystick to wheel latency | ≤ 100 ms p95 | [TODO(E/W)] | | | |
-| Same launch, sim and hardware | plugin only | **트윈 쪽만 통과**: 화면 없이 21 s에 뜸, 컨트롤러 2개 active, 필요한 토픽 모두 있음. 실차 쪽 미측정: `mitt_hardware` 없음. 가짜 실차 기록으로 비교 도구는 시험함(차이 11개가 모두 허용된 4종류로 분류) | 트윈 1회 | `twin_launch_check` → `launch_inventory check`, 커밋 `0ce7fa6` | [03_twin_launch_check.md](../../03_validation/04_simulation/03_twin_launch_check.md) |
+| Same launch, sim and hardware | plugin only | **트윈 쪽만 통과**: 화면 없이 21 s에 뜸, 컨트롤러 2개 active, 필요한 토픽 모두 있음. 실차 쪽 미측정: `mitt_hardware`가 12/20에 들어와 실차 launch 목록을 같은 도구로 기록·비교하지 못함. 가짜 실차 기록으로 비교 도구는 시험함(차이 11개가 모두 허용된 4종류로 분류) | 트윈 1회 | `twin_launch_check` → `launch_inventory check`, 커밋 `0ce7fa6` | [03_twin_launch_check.md](../../03_validation/04_simulation/03_twin_launch_check.md) |
 | Twin vs vehicle | within 10% | 휠베이스 0% 통과. 회전반경 −3.5% / −0.4% 통과. 조향 바깥 0% 통과, **안쪽 −24% 실패**. 조향 속도 **제한**은 1.0 대 1.0 rad/s로 0% 통과. 실제로 따라간 속도는 실차 0.76 rad/s(중앙값) 대 트윈 1.0으로 **10% 밖**. 조향 출발 지연은 실차 228 ms(중앙값, 134–254) 대 트윈 20 ms로 **10% 밖** (§4.5) | 트윈: 원 주행 좌우 각 1회, 조향 12회. 실차 조향: 6구간 | 트윈 `sim_vs_real`, 커밋 `535cbfa`, 2026-11-29. 실차 조향: 주행 bag 분석, 2026-12-20, 펌웨어 커밋 미기록 | [01_sim_vs_real.md](../../03_validation/04_simulation/01_sim_vs_real.md) |
 | Odometry drift, 20 m straight | ≤ 2% | 실차 [TODO]. 트윈: 바퀴 0.13%, EKF 0.02% | 트윈 1회 | `odometry_rehearsal`, 커밋 `20357e7` | [05_odometry_rehearsal.md](../../03_validation/04_simulation/05_odometry_rehearsal.md) |
 | Heading after 20 m figure-8 | ≤ 5° | 실차 [TODO]. 트윈: 끝 0.004°이지만 도중 최대 7.1°. **차량 2는 최소 회전반경 2.15 m 때문에 20 m 8자를 돌 수 없어** 큰 8자로 대신함 | 트윈 1회 | 같음 | 같음 |
-| SLAM loop | ≥ 30 m, walls within 10 cm | 실차 [TODO: 로비 구역, 루프 길이, 벽 일치]. 트윈: 36.1 m 루프, 벽 칸 100%가 10 cm 이내(95% 6.5 cm), 수정 없이 Nav2 로드 | 트윈 1회 | `slam_rehearsal`, 커밋 `75b0b23` | [04_slam_rehearsal.md](../../03_validation/04_simulation/04_slam_rehearsal.md) |
+| SLAM loop | ≥ 30 m, walls within 10 cm | **실차:** 지하 맵핑 성공(`maps/demo_20261220`, 복도와 방, 고리 없음, 벽 일치 미측정). **1층 로비 3회 실패**(고리가 닫히지 않음, 출발점을 19 m 밖으로 봄) → ≥ 30 m 고리는 실차에서 미달. **트윈:** 12/07 마스트 LiDAR 100% · 12/20 조립된 그대로 **91.8%**(미달) · 실차 설정(0.25 m/s, EKF 자이로) **61.1%**(미달) | 실차 지하 1회, 1층 3회. 트윈 각 1회 | 실차: `ros/real-car` 검증·개발 기록. 트윈: `slam_rehearsal`, 커밋 `75b0b23` / `febb44e` / `75dffaa` | 실차: [mitt_hardware 검증](../../03_validation/06_ros_stack/01_mitt_hardware.md). 트윈: [04_slam_rehearsal.md](../../03_validation/04_simulation/04_slam_rehearsal.md) |
 
 Nav2 목표 (관문 아님, 시연 3단계 리허설, 트윈): 저장한 지도에서 목표 5개 모두 도달, 허용오차 0.6 m에서 목표 38–52 cm 앞에 정지,
 벽까지 최소 23 cm. 커밋 `2db8dc7`, [06_nav2_rehearsal.md](../../03_validation/04_simulation/06_nav2_rehearsal.md).
-실차 [TODO].
+조립된 그대로의 트윈도 5/5 (`febb44e`).
+
+**실차 대 트윈, 같은 장소 같은 목표** ([07_basement_twin.md](../../03_validation/04_simulation/07_basement_twin.md)): 실차는 지하 지도에서 AMCL (5.65, 0.02) → (14.27, 2.19)
+약 9 m 목표에 도달하고 끝에서 약 1.9 m 후진했다(12/20). 같은 지도로 만든 트윈에서 같은 목표를 보내면 기본 설정은 후진 없이
+도달(`b56eff5`), **실차와 같은 속도 제한 0.25 m/s·EKF를 걸면 1.28 m 후진하며 도달**(`75dffaa`)했다. 실차 후진은 속도 제한과
+함께 나타나는 Nav2 동작일 가능성이 크다. 실차의 출발·목표 heading은 기록되지 않아 트윈은 0°로 가정했다.
+
+**조향각의 원천:** 트윈과 실차가 쓰는 조향 끝각 15.52° / −20.46°는 모두 2026-11-28 선 긋기 측정 하나에서 나왔다. 가변저항의
+배율 `k`도 이 값으로 계산했으므로 가변저항이 읽는 끝각은 새 측정이 아니다. 각도계 측정(`calibration.md` §1.2)은 하지 않았다.
 
 센서 (관문 아님, 트윈 대 실차): 실차 LiDAR `/scan` 11.1–11.4 Hz, `range_max` 16 m, 720점 / 트윈 10 Hz, 12 m, 720점.
 실차 카메라 10.0–14.5 Hz / 트윈 30 Hz. 2026-12-11, `3c41bae`,
@@ -247,7 +257,19 @@ Merge ladder, as it happened:
 - **Outcome:** 고치지 않음. 트윈 대 실차 관문의 조향 속도·지연은 10% 밖이다. 이 차이를 줄이려면 트윈 조향 관절에 지연이나
   데드밴드를 넣거나, 펌웨어 데드밴드를 줄여 다시 재야 한다. 측정 당시 펌웨어 커밋은 bag에 남지 않아 적지 못했다.
 
-### 4.6 [TODO: 다른 실차 실패 — C/W]
+### 4.6 트윈 SLAM이 조립된 그대로·실차 설정에서 관문 미달
+
+- **Observed:** 같은 트윈 루프 코스에서 벽 10 cm 이내 비율이 12/07(마스트 LiDAR) 100% → 12/20 조립된 그대로 91.8% →
+  실차 설정(0.25 m/s, EKF 자이로) 61.1%. SLAM 위치 오차 중앙값 1.4 → 10.1 → 32.3 cm.
+- **Subsystem:** SLAM(slam_toolbox)과 LiDAR 장착 위치, 주행 속도. 트윈 안의 일이다.
+- **Evidence:** [04_slam_rehearsal.md](../../03_validation/04_simulation/04_slam_rehearsal.md) 12/20 절. 하나씩 바꾼 실행:
+  - LiDAR가 차체를 봐서 생기는 가짜 벽: 기본 SLAM 설정에서 벽까지 최대 113.5 cm. 실차와 같은 0.6 m 근거리 제거로 14.1 cm.
+  - EKF만 기본, 속도만 0.25 m/s로 바꾸면 61.1%로 실차 설정 전체와 같다 → **떨어진 원인은 EKF가 아니라 속도**.
+- **Change:** 트윈이 실차 설정을 쓸 수 있게 함(근거리 제거, EKF, 속도). SLAM 파라미터는 바꾸지 않았다.
+- **Outcome:** 고치지 못함. 느린 속도에서 나빠지는 원인은 모른다(후보: 같은 거리를 두 배 시간 동안 가며 쌓이는 오도메트리
+  오차, 스캔을 넣는 간격). 실차도 1층에서 "천천히" 다시 맵핑했다가 실패했지만 같은 현상인지는 가르지 않았다.
+
+### 4.7 [TODO: 다른 실차 실패 — C/W]
 
 - **Observed:**
 - **Subsystem:**
@@ -297,6 +319,8 @@ Merge ladder, as it happened:
 | SLAM | `ros2 run mitt_bench slam_rehearsal --out $D` |
 | 오도메트리 | `ros2 run mitt_bench odometry_rehearsal --out $D` |
 | Nav2 목표 | `ros2 run mitt_bench nav2_rehearsal --map docs/03_validation/04_simulation/data/2026-12-07_slam_rehearsal/map.yaml --out $D` |
+| 실차 설정 (SLAM) | `ros2 run mitt_bench slam_rehearsal --out $D --slam-params ros2_ws/tools/real_car/slam_near_range.yaml --ekf-params ros2_ws/tools/real_car/ekf_gyro_yaw.yaml --speed 0.25` |
+| 지하 트윈 (Nav2) | `C=ros2_ws/src/mitt_sim/config/courses; ros2 run mitt_bench nav2_rehearsal --world $C/basement_demo.yaml --map $C/basement_demo_map.yaml --goals $C/basement_demo_goals.yaml --out $D --nav-speed 0.25 --ekf-params ros2_ws/tools/real_car/ekf_gyro_yaw.yaml` |
 
 각 명령의 설명과 그림 만드는 법은 `docs/03_validation/04_simulation/`의 검증 문서 §1에 있다.
 
@@ -317,6 +341,8 @@ What is set outside the repository (udev rules, exported variables, firmware bui
 - 팀 PC 한 대에서 `~/.local`에 설치된 `anyio`의 pytest 플러그인이 시스템 pytest와 맞지 않아 `mitt_bench` 테스트가 시작도 못 했다.
   그 PC에서는 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`을 붙여 실행한다. CI와 깨끗한 환경에서는 필요 없다.
 - **차량 상태: 순정 ECU 없음** (§4.3). 다른 팀이 따라 할 때 이 차이를 알아야 한다.
+- **실차의 Nav2 속도 제한 0.25 m/s는 파라미터 파일이 아니라 `ros2_ws/tools/real_car/mitt_real.sh`(role `limits`)의 `ros2 param set`이다.**
+  표준 `nav2.launch.py vehicle:=2`로 띄우면 걸리지 않는다. 트윈에서는 `nav2_rehearsal --nav-speed 0.25`가 같은 값을 건다.
 - [TODO]
 
 What a reader outside the track got stuck on when they followed this: [TODO]
