@@ -60,6 +60,22 @@
 | **PWM 2** (신호 기판 3핀 헤더) | **M2** (신호 MUX (Pololu 2806)) | 신호 → 신호<br>n/c ✕ VM (+5 V) (잇지 않음)<br>GND → GND | 3선 서보 케이블 |
 | **IMUP + IMUS** (신호 기판) | **BNO085** (IMU 보드) | 3.3 V → VIN<br>GND → GND<br>위: SCL1 → SCL<br>아래: SDA1 → SDA | 4선 · 수십 cm 이내 (I²C) |
 
+> [!WARNING]
+> **2호차: STRS + STRP에는 AS5600 대신 조향 가변저항이 물린다 (2026-12-19부터)**
+>
+> 같은 4선 케이블을 쓰고, 위 표의 AS5600 줄 대신 아래처럼 잇는다. 핀 18을 아날로그로 쓰는 것은 팀 `[POLICY]`다(`docs/build/04-firmware.md` §4.1 핀 표와 다름).
+>
+> | 신호 기판 | 가변저항 모듈 |
+> |---|---|
+> | STRP 3.3 V | VCC |
+> | STRP GND | GND |
+> | STRS SDA (Teensy 핀 18) | OUT (와이퍼) |
+> | STRS SCL (Teensy 핀 19) | 잇지 않음 |
+>
+> - 신호 기판의 R2(SDA 풀업 4.7 kΩ)를 잘라 둔다.
+> - 이 배선에서는 `Wire`를 켜는 벤치 스케치(`i2c_scan`, `as5600_check`, `imu_check`, `pwm_effort_check`)를 올리지 않는다. 핀 18이 와이퍼와 맞붙는다. 확인은 `pot_check`로 한다.
+> - 원리와 보정: [조향 가변저항 가이드](../01_firmware/05_steer_pot_guide.md)
+
 #### ② 릴레이 구동 기판 (전원 박스) — 단자 → 상대편
 
 | 출발 | 도착 | 핀 대응 (출발 → 도착) | 선 |
@@ -145,6 +161,9 @@
 8. **신호 기판:**
    - PWR을 UBEC A에, PWM 1·2를 MUX M1·M2에, i-BUS를 수신기 SERVO에 잇는다.
    - 그다음 AS5600, 홀센서, IMU를 잇는다.
+   - IMU 선은 꼬아서 잇고, 서보 신호선(PWM 1·2)과 나란히 묶지 않고 떨어뜨린다. I²C는 잡음에 약하다.
+     2호차에서 `/imu/data`가 몇 초 간격으로만 들어온 문제는 서보 PWM 핀의 패드 설정(펌웨어 `577f749`)으로 고쳤다.
+     선 꼬기만으로는 고쳐지지 않았다([IMU 가이드](../01_firmware/06_imu_guide.md) §4).
 9. **두 기판 사이:**
    - 신호 기판 RELAY와 릴레이 구동 기판 TEENSY를 GATE·SENSE 2선으로 잇는다.
    - 그 전에 릴레이 구동 기판 SENSE 전압을 재서 약 2.6 V인지 확인한다(아래 §5).
@@ -183,4 +202,5 @@
 | E-stop을 눌러도 릴레이가 STOCK으로 안 돌아온다 | 릴레이 구동 기판 PWR +12 V가 NC ② 출력이 아니라 12 V 직결에 물렸는지 |
 | E-stop을 눌러도 바퀴가 돈다 | 컨택터 85가 NC ① 출력에 물렸는지, NC ①·② 중 하나가 NO(a접점)에 물렸는지 |
 | IMU가 Wire1 스캔에 안 보인다 | IMUS 위·아래 표기(1호 기판은 위 = SCL1 → 핀 16, 아래 = SDA1 → 핀 17)와 IMU 보드 SDA·SCL이 맞는지 |
+| `/imu/data`가 몇 초 간격으로 몰려서만 온다 | 펌웨어에 `577f749`(서보 PWM 패드 설정)가 들어 있는지, 그다음 IMU 선을 꼬았는지와 서보 신호선(PWM 1·2)과 떨어져 있는지([IMU 가이드](../01_firmware/06_imu_guide.md) §4) |
 | USB를 꽂아도 Teensy가 안 켜진다 | 정상이다(VUSB–VIN 절단 후). PWR 단자에 UBEC A 5 V를 넣는다 |

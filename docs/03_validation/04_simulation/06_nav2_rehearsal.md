@@ -124,6 +124,35 @@ python3 docs/03_validation/04_simulation/images/plot_nav2_rehearsal.py $M $D \
    - 0.25 m에서는 벽과 8 cm까지 다가갔다. 코스의 여유 기준 10 cm보다 가깝다.
    - **데모 권장:** 첫 목표는 차 앞쪽, 같은 복도 안에 준다. 뒤쪽 목표는 넓은 곳에서만 준다.
 
+### 조립된 그대로의 차량 2 (2026-12-20)
+
+LiDAR가 앞축 근처(x 0.57 m, 높이 0.415 m, 뒤 방향)로 바뀌고 차체가 0.90 × 0.51 m가 된 트윈으로, 같은 날
+조립된 그대로 만든 SLAM 지도(`04_slam_rehearsal.md` 같은 날짜 절, 벽 일치 91.8%)를 써서 다시 쟀다.
+
+```bash
+M=docs/03_validation/04_simulation/data/2026-12-20_asbuilt_slam/map.yaml
+D=docs/03_validation/04_simulation/data/2026-12-20_asbuilt_nav2
+ros2 run mitt_bench nav2_rehearsal --map $M --out $D --vehicle 2 --video ~/Videos/asbuilt_nav2_goals_2x.mp4
+```
+
+- 커밋 `febb44e`, 허용 오차 0.6 m, localization 다시 띄움 0번. 영상 `~/Videos/asbuilt_nav2_goals_2x.mp4`
+
+![조립된 그대로의 Nav2 리허설](images/asbuilt_nav2_rehearsal.png)
+
+| 목표 | 결과 | 멈춘 자리 오차 | 도착 판정 순간 오차 | 벽까지 최소 | AMCL 오차 최대 |
+|---|---|---|---|---|---|
+| 1 오른쪽 복도 | 도착 | 51 cm | 61 cm | 50 cm | 14 cm |
+| 2 위쪽 복도 | 도착 | 44 cm | 54 cm | 53 cm | 17 cm |
+| 3 왼쪽 복도 | 도착 | 53 cm | 63 cm | 32 cm | 22 cm |
+| 4 출발점 | 도착 | 48 cm | 59 cm | 45 cm | 11 cm |
+| 5 뒤로 돌기 | 도착 | 49 cm | 50 cm | 24 cm | 12 cm |
+
+- 5/5 도착. 12-12(마스트, 같은 0.6 m)와 비슷하다: 멈춘 자리 38–52 cm → 44–53 cm, 벽까지 최소 23 → 24 cm.
+- 도착 판정 순간 오차가 60 cm를 조금 넘은 목표가 있다(1, 3). Nav2는 Gazebo 정답이 아니라 AMCL이 추정한 위치로
+  판정하므로, AMCL 오차(최대 22 cm)만큼 어긋날 수 있다.
+- **LiDAR가 자기 차체를 보는 점은 Nav2에는 문제가 되지 않았다.** 그 점들은 차량 외곽 안쪽에 있어서 Nav2 장애물
+  지도가 지운다(외곽 안쪽 지우기는 Nav2 기본 동작). 그래서 `nav2_params.yaml`은 바꾸지 않았다.
+
 ### 한계
 
 - **트윈 결과다.** 트윈의 라이다는 잡음이 작고(1 cm), 바닥이 미끄러지지 않으며, 지도와 코스가 정확히 같다.
