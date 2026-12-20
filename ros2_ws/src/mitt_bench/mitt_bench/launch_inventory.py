@@ -30,8 +30,9 @@ PARAM_NODES = ('/controller_manager', '/ackermann_steering_controller', '/twist_
 
 # Where sensor data comes from: the Gazebo bridge in the twin; drivers and the Teensy's
 # micro-ROS link on the vehicle (w13.md, "What is allowed to differ"). Matched on node/topic names.
+# The Teensy shows up as its own node, /mitt_dbw (firmware kNodeName), next to the agent.
 SENSOR_SOURCE = re.compile(r'(ros_gz|gz_bridge|parameter_bridge|rplidar|sllidar|camera|v4l2|usb_cam|'
-                           r'micro_ros|/mitt/dbw|realsense)', re.I)
+                           r'micro_ros|/mitt/dbw|^/mitt_dbw$|realsense)', re.I)
 CLOCK = re.compile(r'^/clock$')
 # The plugin's own node: gz_ros2_control runs one inside Gazebo, the vehicle's ros2_control_node does not.
 PLUGIN = re.compile(r'(gz_ros2_control|mitt_hardware)', re.I)

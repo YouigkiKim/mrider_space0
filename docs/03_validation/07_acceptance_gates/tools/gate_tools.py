@@ -127,75 +127,101 @@ def cmd_loop(a):
 
 
 # ---------------------------------------------------------------------------------------- gate 4
-def cmd_joy(a):
-    d = read(a.bag, ['/joy', '/mitt/dbw/status'])
-    joy, st = d['/joy'], d['/mitt/dbw/status']
-    if not joy or not st:
-        sys.exit('need /joy and /mitt/dbw/status in the bag')
-    st_t = [x[0] for x in st]
+def _first_after(seq, t, pred, window):
+    """Seconds from t to the first (time, msg) in seq at or after t with pred(msg), within window."""
+    for tj, m in seq:
+        if tj < t:
+            continue
+        if tj - t > window:
+            return None
+        if pred(m):
+            return tj - t
+    return None
 
-    def status_after(t):
-        lo, hi = 0, len(st_t)
-        while lo < hi:
-            mid = (lo + hi) // 2
-            if st_t[mid] < t:
-                lo = mid + 1
-            else:
-                hi = mid
-        return lo
 
-    def axis(m, k):
-        return m.axes[k] if k < len(m.axes) else 0.0
+def joy_steps(joy, st, cmd, kind, ax, enable=4, centre=0.05, push=0.2, rest=0.3, window=1.0):
+    """Stick pushes from rest on one axis and how long the car took to answer each.
+
+    joy, st, cmd: [(receive time s, msg)] of /joy, /mitt/dbw/status, /mitt/dbw/command (cmd may be []).
+    A step is the moment the axis leaves the centre (|axis| <= centre for >= rest s before) and
+    reaches >= push within rest s with the enable button held (enable < 0: not needed), at least 1 s
+    after the previous step. Releasing the stick is never a step: with the wheels off the floor they
+    are still turning when it is let go, which read as ~2 ms (2026-12-20, gate4_joy_gate_tools.txt).
+    The wheel (drive) or the steering (steer) must be at rest in the rest s before the step.
+    Returns [(t, stick value, stick -> command s or None, stick -> motion s or None)].
+    """
+    def axis(m):
+        return m.axes[ax] if ax < len(m.axes) else 0.0
 
     def held(m):
-        return a.enable < 0 or (a.enable < len(m.buttons) and m.buttons[a.enable])
+        return enable < 0 or (enable < len(m.buttons) and bool(m.buttons[enable]))
 
-    results = {'drive': [], 'steer': []}
+    rows, last, rest_since = [], -1e9, None
+    for i in range(1, len(joy)):
+        t, m = joy[i]
+        v0, v1 = axis(joy[i - 1][1]), axis(m)
+        if abs(v1) <= centre:
+            if rest_since is None:
+                rest_since = t
+            continue
+        if abs(v0) > centre:
+            continue
+        # onset: the axis leaves the centre now
+        since, rest_since = (rest_since if rest_since is not None else t), None
+        if t - since < rest or t - last < 1.0:
+            continue
+        peak = [mm for tt, mm in joy[i:] if tt - t <= rest]
+        if max(abs(axis(mm)) for mm in peak) < push or not any(held(mm) for mm in peak):
+            continue
+        before = [s for ts, s in st if t - rest <= ts < t]
+        if not before:
+            continue
+        if kind == 'drive':
+            if max(abs(s.wheel_speed) for s in before) > 0.02 or before[-1].drive_ticks != before[0].drive_ticks:
+                continue
+            s0 = before[-1]
+            hit = _first_after(st, t, lambda s: abs(s.drive_ticks - s0.drive_ticks) >= 2
+                               or abs(s.wheel_speed) > 0.05, window)
+            c = _first_after(cmd, t, lambda c: abs(c.speed) > 1e-3, window)
+        else:
+            angles = [s.steering_angle for s in before]
+            if max(angles) - min(angles) > math.radians(0.3):
+                continue
+            s0 = before[-1]
+            hit = _first_after(st, t, lambda s: abs(s.steering_angle - s0.steering_angle) > math.radians(0.5),
+                               window)
+            c = _first_after(cmd, t, lambda c: abs(c.steering_angle) > math.radians(0.5), window)
+        rows.append((t, max((axis(mm) for mm in peak), key=abs), c, hit))
+        last = t
+    return rows
+
+
+def cmd_joy(a):
+    d = read(a.bag, ['/joy', '/mitt/dbw/status', '/mitt/dbw/command'])
+    joy, st, cmd = d['/joy'], d['/mitt/dbw/status'], d['/mitt/dbw/command']
+    if not joy or not st:
+        sys.exit('need /joy and /mitt/dbw/status in the bag')
+    drive = []
     for name, k in (('drive', a.linear), ('steer', a.angular)):
-        last_event = -1e9
-        for i in range(1, len(joy)):
-            t, m = joy[i]
-            if t - last_event < 1.0 or not held(m):
-                continue
-            v0 = axis(joy[i - 1][1], k)
-            v1 = axis(m, k)
-            if abs(v1 - v0) < a.step:
-                continue
-            # the stick was at rest for the 0.3 s before
-            before = [axis(mm, k) for tt, mm in joy[max(0, i - 200):i] if t - 0.3 <= tt < t]
-            if not before or max(before) - min(before) > 0.05:
-                continue
-            j0 = status_after(t)
-            if j0 >= len(st):
-                continue
-            base_angle = st[max(j0 - 1, 0)][1].steering_angle
-            base_ticks = st[max(j0 - 1, 0)][1].drive_ticks
-            hit = None
-            for j in range(j0, len(st)):
-                tj, sj = st[j]
-                if tj - t > a.window:
-                    break
-                if name == 'drive' and (abs(sj.drive_ticks - base_ticks) >= 2 or abs(sj.wheel_speed) > 0.05):
-                    hit = tj - t
-                    break
-                if name == 'steer' and abs(sj.steering_angle - base_angle) > math.radians(0.5):
-                    hit = tj - t
-                    break
-            results[name].append(hit)
-            last_event = t
-    for name, r in results.items():
-        got = [x for x in r if x is not None]
-        print(f'{name}: {len(r)} stick steps, {len(got)} with wheel motion within {a.window} s, '
-              f'{len(r) - len(got)} without')
+        rows = joy_steps(joy, st, cmd, name, k, a.enable, a.centre, a.push, a.rest, a.window)
+        got = [h for _, _, _, h in rows if h is not None]
+        to_cmd = [c for _, _, c, _ in rows if c is not None]
+        print(f'{name} (axis {k}): {len(rows)} pushes from rest, {len(got)} with motion within '
+              f'{a.window} s, {len(rows) - len(got)} without (car not in a driving mode?)')
         if got:
-            print(f'   latency median {pct(got, 50) * 1000:.0f} ms, p95 {pct(got, 95) * 1000:.0f} ms, '
+            print(f'   stick -> motion  median {pct(got, 50) * 1000:.0f} ms, p95 {pct(got, 95) * 1000:.0f} ms, '
                   f'min {min(got) * 1000:.0f}, max {max(got) * 1000:.0f} ms')
-    drive = [x for x in results['drive'] if x is not None]
+        if to_cmd:
+            print(f'   stick -> /mitt/dbw/command (laptop share)  median {pct(to_cmd, 50) * 1000:.0f} ms, '
+                  f'p95 {pct(to_cmd, 95) * 1000:.0f} ms')
+        if name == 'drive':
+            drive = got
     if drive:
         print(f'GATE 4 (F710 -> wheel motion, p95 <= 100 ms, drive axis): '
               f'{"PASS" if pct(drive, 95) <= 0.100 else "NOT MET"}  (n {len(drive)})')
     else:
-        print('GATE 4: no drive-axis step found. Check --linear / --enable, and that LB was held.')
+        print('GATE 4: no drive push from rest with wheel motion. Check --linear / --enable, that LB was '
+              'held, and that the car was in a driving mode.')
 
 
 def main(argv=None):
@@ -217,7 +243,9 @@ def main(argv=None):
     p.add_argument('--linear', type=int, default=1, help='drive axis (mitt_real.sh PAD_AXIS_LINEAR, 1)')
     p.add_argument('--angular', type=int, default=2, help='steer axis (PAD_AXIS_ANGULAR, 2)')
     p.add_argument('--enable', type=int, default=4, help='enable button (PAD_ENABLE, 4); -1 = not needed')
-    p.add_argument('--step', type=float, default=0.3, help='axis change that counts as a stick step')
+    p.add_argument('--centre', type=float, default=0.05, help='|axis| at or below this is the centre')
+    p.add_argument('--push', type=float, default=0.2, help='|axis| a push must reach within --rest s')
+    p.add_argument('--rest', type=float, default=0.3, help='s the stick and the car must rest before')
     p.add_argument('--window', type=float, default=1.0, help='seconds to wait for wheel motion')
     a = ap.parse_args(argv)
     {'usb': cmd_usb, 'rollout': cmd_rollout, 'straight': cmd_straight, 'loop': cmd_loop, 'joy': cmd_joy}[a.cmd](a)
