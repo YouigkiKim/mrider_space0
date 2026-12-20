@@ -1,6 +1,18 @@
 # 실차 ROS 2 스택 (mitt_hardware, 실차 launch, 보정 파일) — 개발 기록
 
-## 현재 상태 (2026-12-20, 브랜치 `ros/real-car`, 커밋 전)
+## 현재 상태 (2026-12-20 18:30, 브랜치 `ros/real-car` `a5ee589` 기준)
+
+- **차량 2에서 데모 흐름이 한 번 끝까지 돌았다(지하, 17:43–18:00).** 저장한 지도(`maps/demo_20261220`) 위에서 AMCL로 위치를 잡고
+  Nav2 goal까지 약 9 m를 자율주행했다(아래 "지하 리허설" 절). 펌웨어는 `firmware/steer-drive` `96db352`
+  (조향·구동 폐루프, `/mitt/dbw/command` 구독)를 합친 것이다.
+- **노트북 스택은 한 명령으로 뜬다:** `ros2_ws/tools/real_car/mitt_real.sh demo`. 9개 역할을 terminator 한 창에 순서대로 띄우고,
+  RViz에 상태·지도 텍스트 오버레이를 그린다(아래 "노트북 런처" 절, [가이드](../../02_guide/06_ros_stack/01_real_car_bringup_guide.md) §5).
+- **실차에서 바꾼 것:** `-0.0` 조향 반전을 막는 `zero_sign_filter`(`dc6c1cb`), EKF yaw를 IMU 각속도로(`4d51067`),
+  라이다 외부 파라미터(yaw 180°, x 0.57).
+- **한계:** 1층 로비처럼 넓고 특징이 적은 곳은 맵핑하지 못했다(3회 실패). 데모는 지하 지도로 한다.
+- 아래 첫 단락부터 "개발 과정 / 검토 반영"까지는 플러그인을 처음 만들 때(차에서 돌리기 전)의 기록이다.
+
+### 처음 만든 것 (플러그인, 차에서 돌리기 전)
 
 - **노트북 쪽 빠진 부품을 채웠다.** 원본 설계(ADR-SW4, `docs/design/software.md` §7)는 시뮬레이터와 실차가 같은 스택을 쓰고
   ros2_control 하드웨어 플러그인만 바꾼다. 실차 플러그인 `mitt_hardware/MittSystem`은 xacro(`sim:=false`)에 이름만 있고
@@ -11,10 +23,9 @@
   - `config/calibration/*.yaml`: 노트북 보정 파일 5개. 실행 중에 읽는 것은 `odom.yaml`의 `meters_per_tick` 하나
 - 바꾼 교수님 파일은 세 개이고 모두 최소로 고쳤다(아래 "원본과 다른 점").
 - **검증:** 빌드 경고 0, gtest 40개 통과(설치된 컨트롤러 라이브러리 왕복, 실제 xacro 포함), 플러그인 pluginlib 로드,
-  가짜 Teensy와 생명주기 시험, launch 건식 평가 20개. **차에서는 아직 실행하지 않았다.** [검증](../../03_validation/06_ros_stack/01_mitt_hardware.md)
+  가짜 Teensy와 생명주기 시험, launch 건식 평가 20개. [검증](../../03_validation/06_ros_stack/01_mitt_hardware.md)
 - **실차 셸에서는 `ROS_LOCALHOST_ONLY=0`이 필요하다.** `real.launch.py`가 1이면 거절한다(아래 "원본과 다른 점").
-- **지금은 플러그인 명령이 차를 움직이지 않는다.** 펌웨어가 아직 `/mitt/dbw/command`를 구독하지 않기 때문이다(단계 ⑤,
-  `kCmdFresh=false`, effort 상한 0). 상태 쪽(조향각·속도·틱 → joint 상태 → 오도메트리 → EKF)은 지금 펌웨어로 바로 쓸 수 있다.
+- (그때) 펌웨어가 `/mitt/dbw/command`를 아직 구독하지 않아 플러그인 명령은 차를 움직이지 않았다. 지금 펌웨어는 구독한다.
 - 사용법: [가이드](../../02_guide/06_ros_stack/01_real_car_bringup_guide.md)
 
 ## 구조
@@ -172,6 +183,60 @@ Teensy ──/mitt/dbw/status (best-effort, ~208 Hz)──▶ MittSystem.read() 
   `real_stack`이 늘 EKF를 띄우면 `/ekf_filter_node`, `/odometry/filtered`가 `UNEXPECTED`가 된다. `ekf:=false`이면 그 둘만 뜬다.
   odom → base_link가 없어지므로 slam·localization·nav2와 함께면 거절한다.
 
+### 노트북 런처: 역할마다 터미널 하나, 순서대로 (`tools/real_car/mitt_real.sh`)
+
+`real_stack.launch.py` 한 줄로 다 띄우는 대신, 실차에서는 역할을 나눠 순서대로 띄운다(`39952f9`, `fb8b2e6`, `9f7dbce`, `a5ee589`).
+
+| 파일 (`ros2_ws/tools/real_car/`) | 역할 |
+|---|---|
+| `mitt_real.sh` | 역할 `agent`, `stack`, `ekf`, `slam`/`loc`/`map`, `nav2`, `limits`, `rviz`, `bag`, `overlay`, `status`, `savemap`, `clean`, 그리고 `up`/`demo`(모두 한 창에) |
+| `mitt_real.terminator` | 3×3 terminator 배치. `up`이 경로와 `MAP`을 채워 렌더링한다 |
+| `agent_udp_only.xml` | micro-ROS agent용 Fast-DDS 프로파일(UDP만, SHM 끔) |
+| `ekf_gyro_yaw.yaml`(기본), `ekf_imu_yaw.yaml` | EKF yaw 설정. `MITT_EKF_YAW=gyro|imu|wheel`로 고른다 |
+| `slam_near_range.yaml` | slam_toolbox에서 0.6 m 안의 점을 버린다(라이다 뒤 약 0.45 m에 노트북) |
+| `mitt_overlay.py` | RViz 텍스트 오버레이 `/overlay/state`, `/overlay/map` |
+| `status_watch.py` | `/mitt/dbw/status`의 mode·faults 변화를 터미널에 찍는다 |
+
+- **agent가 먼저, Nav2가 마지막.** 펌웨어는 SwC KILL(ESTOP-NEUTRAL)에서만 micro-ROS 세션을 만들고, 엔티티마다 20 ms(`5475088`부터 50 ms)만
+  기다린다. 기본 SHM transport에서는 agent가 참가자마다 36–113 ms 걸려 펌웨어가 80번 넘게 다시 시도했고, UDP 전용 프로파일로는
+  두 번째에 붙었다. Nav2가 뜨는 부하만으로 붙어 있던 세션이 한 번 끊겼으므로 링크를 먼저 세우고 그 뒤에는 아무것도 다시 띄우지 않는다.
+- **역할마다 앞 역할을 기다린다.** `mitt_hardware`는 status가 10 s 없으면 포기하므로 `stack`은 `/mitt/dbw/status`를,
+  `ekf`는 `/joint_states`를, `slam`/`loc`는 `/odometry/filtered`를, `nav2`는 `/map`을, `limits`는 `controller_server`를 기다린다.
+  - `/map`은 map_server가 transient_local로 한 번만 낸다. 처음에 volatile로 기다려 `nav2`가 영원히 기다렸다(15:25 리허설). 지금은 QoS를 맞춰 기다린다.
+  - `limits`는 `ros2 param set`이 가끔 멈춰 velocity smoother가 0.6 m/s로 남았다. 지금은 파라미터마다 10 s 제한, 3번 재시도, 실패를 말한다.
+- **`demo` = `up maps/demo_20261220.yaml`.** `up [map.yaml]`은 지도가 있으면 4번 칸(`map`)이 AMCL(`loc`), 없으면 SLAM(`slam`)이다.
+  지도 경로는 렌더링한 terminator 설정의 9칸 모두에 박힌다. 시작 전에 `clean`(`fastdds shm clean`)으로 죽은 프로세스의 공유 메모리를 지운다.
+- **속도 상한:** `NAV_V=0.25`. 구동 effort 상한 0.25에서 차가 약 0.3 m/s까지만 낸다.
+
+### `-0.0` 조향 반전: `zero_sign_filter` (`dc6c1cb`)
+
+- **문제:** 서 있는 차에서 스틱을 오른쪽으로 밀었는데 조향 목표가 +22.5°(왼쪽)였다(2026-12-20 07:35).
+- **원인:** 컨트롤러는 twist를 `atan(ω L / v)`로 조향각으로 바꾼다. joy 드라이버는 스틱 가운데에서 `v = -0.0`을 보내고,
+  `atan(ω L / -0.0)`은 부호가 뒤집힌다. 플래너도 방향을 바꿀 때 `-0.0`을 보낼 수 있다.
+- **해결:** twist_mux 출력을 `/cmd_vel_mux`로 옮기고, `mitt_control/scripts/zero_sign_filter.py`가 `-0.0`을 `+0.0`으로 바꿔
+  `/ackermann_steering_controller/reference_unstamped`에 다시 낸다. `twist_mux.launch.py`에 넣었으므로 트윈과 실차가 같다(ADR-SW4).
+  실제 후진 속도(음수)는 그대로 지나간다.
+
+### EKF yaw: IMU 절대 yaw 대신 각속도 (`4d51067`)
+
+- **처음(`ekf_imu_yaw.yaml`):** 조향 영점이 약 2° 틀어져 바퀴 오도메트리 yaw가 한 바퀴에 −86.5° 흘렀다(IMU는 −0.1°). 그래서 yaw를
+  IMU 절대값에서만 받았고, test2 지도의 긴 벽이 한 줄로 나왔다.
+- **문제:** 1층 16:53:06에 `/imu/data`가 12.1 s 끊겼다가 yaw가 158.7° 다른 값으로 돌아왔다. BNO085 Game Rotation Vector는 다시
+  초기화하면 영점을 새로 잡는다. 절대 yaw를 쓰는 EKF는 방향이 계단처럼 뛰었고 한 바퀴 뒤 오도메트리가 약 40 m, 150° 틀어졌다.
+- **결정(`ekf_gyro_yaw.yaml`, 기본):** IMU는 yaw 각속도(`vyaw`)만, 바퀴(조향 pot) yaw 각속도는 약하게(공분산 0.1, IMU 2.5e-5) 넣어
+  IMU가 끊긴 동안만 메운다. 같은 bag을 다시 돌렸을 때 가장 큰 yaw 계단이 122.5° → 0.5°.
+- 남은 것: pot yaw는 치우쳐 있다(자이로 대비 왼쪽 ×0.68, 오른쪽 ×1.13, 직진 +0.32°). pot → 자전거각 대응을 1층 bag으로 보정한다.
+  IMU가 왜 다시 초기화되는지도 아직 모른다.
+
+### RViz 텍스트 오버레이 (`a5ee589`)
+
+- 데모 화면에서 터미널 없이 "링크가 살아 있는지, AUTO인지, 어느 지도 위에 있는지"를 보이려고 만들었다.
+- `rviz_2d_overlay_plugins`(jsk_rviz_plugins OverlayText의 ROS 2 판. jsk는 Humble 배포가 없다)의 `OverlayText`를 쓴다.
+- `mitt_overlay.py`는 읽기만 한다. `/mitt/dbw/status`·`/mitt/dbw/command`·Nav2 action 상태·`/map`·`/amcl_pose`를 구독하고 2 Hz로 낸다.
+  - `/overlay/state`(왼쪽 위): 링크(status가 0.5 s 없으면 LINK LOST), mode, faults, 조향(목표), 속도, Nav2 goal 상태와 남은 거리. 배경색이 mode를 따른다.
+  - `/overlay/map`(오른쪽 위): 지도 파일과 출처(저장 지도의 AMCL인지 live SLAM인지), 크기, AMCL 포즈와 퍼짐.
+- 토픽 이름은 노트북 전용이다. 펌웨어·`mitt_msgs`는 건드리지 않는다.
+
 ## 원본과 다른 점 (교수님 파일 수정, 최소)
 
 | 파일 | 바꾼 것 | 이유 |
@@ -182,7 +247,8 @@ Teensy ──/mitt/dbw/status (best-effort, ~208 Hz)──▶ MittSystem.read() 
 | 같은 파일 | 사전 검사 5번: `ROS_LOCALHOST_ONLY=1`이면 거절 | 아래 |
 | `ros2_ws/src/mitt_description/config/mitt_dimensions.yaml` | 키 `lidar_yaw_deg: 0.0`, `lidar_x/y/z: 0.0` | 아래 "라이다 방향과 위치" |
 | `ros2_ws/src/mitt_description/urdf/mitt_sensors.xacro` | `laser_joint`의 yaw를 `lidar_yaw_deg`로, `lidar_z`가 0이 아니면 부모를 `base_link`로 하고 위치를 `lidar_x/y/z`로 | 같은 곳 |
-| `ros2_ws/src/mitt_description/config/vehicles/vehicle2.yaml` | `lidar_yaw_deg: 180.0`, `lidar_x: 0.62`, `lidar_z: 0.40` | 같은 곳 |
+| `ros2_ws/src/mitt_description/config/vehicles/vehicle2.yaml` | `lidar_yaw_deg: 180.0`, `lidar_x: 0.57`(줄자 0.62를 박스로 다듬음, `7e2db30`), `lidar_y: 0.0`, `lidar_z: 0.40` | 같은 곳 |
+| `ros2_ws/src/mitt_control/launch/twist_mux.launch.py` | twist_mux 출력을 `/cmd_vel_mux`로, `zero_sign_filter` 노드 추가 (`dc6c1cb`) | 위 "`-0.0` 조향 반전" |
 
 **`ROS_LOCALHOST_ONLY`: 원본은 1, 실차 셸은 0.**
 
@@ -292,8 +358,10 @@ scratch에서 만든 참조 구현(테스트 27개 통과)을 옮긴 뒤, 가짜
 - **재시도(같은 날 16:31–16:41): 역시 실패.**
   - 바꾼 것: `tools/real_car/slam_near_range.yaml`에 `max_laser_range 16.0`, `scan_buffer_maximum_scan_distance 16.0`
     (`ros2 param get`으로 16.0 확인). 출발은 벽이 가까운 오른쪽 복도, 주행은 벽을 따라 천천히.
-  - 결과: 출발점 근처로 돌아왔는데 SLAM은 차를 원점에서 14 m 떨어진 곳에 두었다(`map → base_link` (13.5, 3.7) m).
-    오른쪽 벽이 두 겹으로 그려졌다(아래 그림). 지도는 `maps/floor1_20261220_fail2.*`.
+  - 결과: 출발점 근처로 돌아왔는데 SLAM 보정량 `map → odom`이 **18.5 m, −76°**였다. 오른쪽 벽이 두 겹으로 그려졌다(아래 그림).
+    지도는 `maps/floor1_20261220_fail2.*`.
+    - (정정) 처음에는 "원점에서 14 m(`map → base_link` (13.5, 3.7) m)"라고 적었다. 지도 원점은 SLAM 시작 때의 odom 포즈이므로
+      `map → base_link` 거리로는 틀어짐을 비교할 수 없다. 첫 시도와 같은 `map → odom`으로 고쳤다.
   - 16 m 설정은 효과가 없어 되돌렸다(커밋하지 않음).
 
   ![1층 재시도 지도](images/floor1_slam_fail2_20261220.png)
@@ -304,23 +372,41 @@ scratch에서 만든 참조 구현(테스트 27개 통과)을 옮긴 뒤, 가짜
 - **남은 방법(미검증):** 스캔 맞추기보다 오도메트리를 더 믿게 하는 slam_toolbox 파라미터(`distance_variance_penalty`,
   `angle_variance_penalty`, `correlation_search_space_dimension` 등). 이번 두 번 모두 오도메트리가 출발점 근처로
   돌아왔으므로 효과가 있을 수 있다. 데모 뒤로 미룬다.
+- **세 번째(16:50경): 실패.** bag `floor1_slam_odomtrust_*`, 지도 `maps/floor1_20261220_fail3.*`. 16:53:06에 IMU가 다시
+  초기화되어 EKF yaw가 158.7° 뛰었고, 오도메트리 자체가 깨져 위 방법의 효과는 판단할 수 없었다. 이 일로 EKF yaw를 각속도로 바꿨다
+  (위 "EKF yaw" 절).
+
+### 지하 리허설: AMCL + Nav2 goal 도달 (2026-12-20 17:43–18:00)
+
+- **조건:** `ros/real-car` `f5e7f7c`(펌웨어 `96db352` 합침, EKF gyro yaw), 지도 `maps/demo_20261220`(지하, 14:55 SLAM).
+  역할을 agent(SwC KILL) → stack → ekf → loc → nav2 → rviz 순서로 띄웠다.
+- **결과:** AMCL (5.65, 0.02) → goal (14.27, 2.19), 약 9 m를 자율주행해 goal에 닿았다. 끝에 약 1.9 m 후진했고, 회전 중 AT_LIMIT(faults 4)가 잠깐씩 떴다.
+- **사고:**
+  - 17:49:28에 Teensy 전원이 약 20 s 끊겼다(USB 장치가 사라짐). 로직 전원 쪽, 원인 미상. 데모 전에 로직 배터리 전압과 커넥터를 본다.
+  - 17:55:57에 status가 250 ms 한 번 끊겼다.
+- **Nav2에서 본 것:**
+  - 첫 goal은 "Starting point in lethal space"로 실패했다(원인 미상).
+  - 약 3 m보다 가깝거나 옆으로 놓은 goal은 실패한다. Nav2 최소 회전반경 2.26 m(측정 2.15 m의 5 % 위)로 경로가 나오지 않는다.
+- 그 뒤 같은 흐름을 `mitt_real.sh demo` 한 명령으로 묶었다(`a5ee589`). 한 명령으로는 아직 차에서 돌리지 않았다.
 
 ## 다음 단계
 
-1. 차 없이 연기 시험: agent를 끄고 `real.launch.py vehicle:=2 agent:=false lidar:=false camera:=false`, 가짜 status를
-   best-effort로 발행해 activate, 컨트롤러 활성, stale 래치를 본다([가이드](../../02_guide/06_ros_stack/01_real_car_bringup_guide.md) §4).
-2. 실차에서 상태 쪽만: `real_stack.launch.py vehicle:=2` → `/ackermann_steering_controller/odometry`, `/odometry/filtered`, TF.
-3. 부호 확인(calibration.md §5): `drive_ticks` 부호, IMU 축 부호. 그 전에는 EKF 결과를 믿지 않는다.
-4. `meters_per_tick` rollout(§2.1) → `config/calibration/odom.yaml`만 고치고 launch를 다시 띄운다(빌드 불필요).
-5. 펌웨어 단계 ⑤(명령 구독, 500 ms ESTOP) 뒤 teleop으로 실제 구동.
+1. **데모 전:** 데모 장소를 `mitt_real.sh up`(SLAM)으로 맵핑하고 `savemap <이름>`으로 저장 → `up maps/<이름>.yaml`로 처음부터 끝까지 리허설.
+   노트북 부하를 줄인다(bag 끔, 다른 세션 닫기). 링크 수정(`5475088`, ping 10회)이 전체 스택 부하에서도 버티는지 본다.
+2. **데모 뒤:**
+   - pot → 자전거각 대응 보정(1층 bag 대비 자이로), 조향 영점 약 +0.3°(c0 약 3507)
+   - IMU 재초기화 원인
+   - `meters_per_tick` rollout 기록(`config/calibration/odom.yaml`은 아직 자리표시값, `source: placeholder`)
+   - 넓은 공간 SLAM: 오도메트리를 더 믿는 slam_toolbox 파라미터
+   - "Starting point in lethal space" 원인
 
 ## 알려진 문제와 미결 항목
 
 | 항목 | 내용 | 상태 |
 |---|---|---|
-| 펌웨어 명령 구독 | 단계 ⑤ 전이라 명령은 차를 움직이지 않는다 | 펌웨어 단계 대기 |
-| 부호 | `drive_ticks`(`kDriveTicksSign=+1`), IMU 축(장착 roll 약 7°) 미검증 | calibration.md §5 |
-| `meters_per_tick` | 자리표시값 0.643/36 | §2.1 rollout |
+| 펌웨어 명령 구독 | `firmware/steer-drive`(조향·구동 폐루프)가 `/mitt/dbw/command`를 따른다. 지하 리허설에서 Nav2 goal 도달 | 완료 |
+| 부호 | `drive_ticks`와 IMU yaw 부호는 손으로 밀기와 SLAM·Nav2 주행에서 맞았다. IMU 장착 roll 약 7°는 보정하지 않음 | calibration.md §5 |
+| `meters_per_tick` | 아직 자리표시값 0.643/36(`odom.yaml` `source: placeholder`). 바닥에서 192 cm를 정수 바퀴로 밀어 본 기록은 있으나 파일에 반영 안 함 | §2.1 rollout |
 | 틱 양자화 | 0.5 m/s, 100 ms 창에서 컨트롤러 twist가 약 ±36 % 흔들린다. `velocity_rolling_window_size 10`과 EKF로 완화. 필요하면 `position_feedback: false`(컨트롤러 yaml, 교수님 파일) | 실차에서 확인 |
 | 회전량 | 실차가 모델보다 약 25 % 덜 돈다(측정 회전반경 2.15 m, 계산 1.707 m). 큰 조향에서 오도메트리 yaw rate가 높다. EKF가 IMU를 함께 쓴다 | 실차에서 확인 |
 | Nav2 정지 | stale이거나 mode≠AUTONOMOUS여도 플러그인은 Nav2를 취소하지 않는다. 속도 0 래치로 움직임만 막는다(진행 검사 20 s/0.5 m에 맡김). goal을 취소하는 노드를 둘지 | `[POLICY]` |
@@ -329,11 +415,18 @@ scratch에서 만든 참조 구현(테스트 27개 통과)을 옮긴 뒤, 가짜
 | 오도메트리 선속도 | 컨트롤러는 두 뒷바퀴를 차동으로 보고 `v·R²/(R² − w²/4)`를 낸다. 한 엔코더 값을 두 바퀴에 주므로 최대 조향(R ≈ 1.7 m)에서 약 1.7 % 크게 나온다 | 참고(EKF·rollout에서 흡수) |
 | 후진 상한 | Nav2 velocity_smoother `min_velocity −0.6`, 펌웨어·플러그인 −0.5 | 플러그인이 묶음 |
 | teleop 조향 | `scale_angular 0.8`이면 0.5 m/s에서 φ = 40.6°로 포화(동작은 정상) | 참고 |
-| 조향 재보정 | 2026-12-20 좌·우 한계를 다시 재고 영점을 저장했다(c_L 3719, c_R 3230, c0 3503, k 0.07358 °/count). `vehicle_config.h`는 `firmware/steer-pot` 8e76e33, 기록은 `config/calibration/steering.yaml` | 완료 |
+| 조향 재보정 | 2026-12-20 14:08 pot 마운트를 다시 고정하고 다시 쟀다(c_L 3709, c_R 3223, c0 3503, k 0.07403 °/count, `firmware/steer-drive` `1af2909`). 영점은 실제 직진보다 약 +0.3° 치우침(목표 c0 약 3507). 가변저항 완전 고정과 재보정은 데모 날 | 데모 뒤 다듬기 |
 | FAULT_ENCODER와 속도 | 묶을지 | `[POLICY]` |
 | 라이다 외부 파라미터 | yaw 180°(손 시험, 박스로 1° 안 확인), x 0.57(박스로 다듬음)·y 0·z 0.40(줄자) | 완료. SLAM에서 돌 때 벽이 두 겹이면 yaw 다시 |
-| 넓은 공간 SLAM | 1층 로비에서 맵핑 2회 실패(12 m, 16 m 설정). 오도메트리는 0.49 m 안으로 돌아왔는데 SLAM 보정은 19 m·24.6° 틀어짐. 멀고 적은 벽, `max_laser_range 12`, 움직이는 사람 (개발 과정 "1층 SLAM 맵핑 실패" 절) | 한계. 데모는 지하 지도 |
+| 넓은 공간 SLAM | 1층 로비에서 맵핑 3회 실패(12 m, 16 m 설정, 세 번째는 IMU 재초기화). 오도메트리는 0.49 m 안으로 돌아왔는데 SLAM 보정은 19 m·24.6° 틀어짐. 멀고 적은 벽, `max_laser_range 12`, 움직이는 사람 (개발 과정 "1층 SLAM 맵핑 실패" 절) | 한계. 데모는 지하 지도 |
+| IMU 재초기화 | BNO085가 가끔 다시 초기화된다(1층 16:53, `/imu/data` 12 s 끊김, yaw 158.7° 점프). 원인 미상 | EKF는 각속도만 써서 영향 없음. 원인 조사 대기 |
+| micro-ROS 링크 끊김 | 노트북 부하·노드 출입 때 세션이 끊겼다. 펌웨어 `5475088`(ping 10회, 엔티티 50 ms), `efba347`(시각 동기 10회 실패 뒤) | 전체 스택 부하에서 확인 |
+| Teensy 전원 끊김 | 17:49:28 약 20 s, USB 장치가 사라짐. 로직 전원 쪽 | 원인 미상, 데모 전 배터리·커넥터 확인 |
+| Nav2 goal | 첫 goal "Starting point in lethal space". 약 3 m보다 가깝거나 옆의 goal은 최소 회전반경 2.26 m 때문에 실패 | goal을 앞쪽 멀리 둔다 |
+| 라이다 드라이버 | apt `rplidar_node`는 이 A1에서 죽는다(scan mode 빈 값, `std::bad_array_new_length`). `ros2_ws/src/rplidar_ros`(git 무시) 소스 빌드가 apt를 가린다 | 새 PC에서는 소스 빌드 필요 |
+| 오버레이 | `mitt_overlay.py`는 가짜 토픽으로만 시험 | 차에서 확인 |
 
 ## 마지막 갱신
 
-- 2026-12-20, 브랜치 `ros/real-car`(base `34d19be`), 이 문서와 같은 커밋. 펌웨어 기준 `firmware/imu` `2161fa7`(브랜치 재구성 전 해시 `e717ee4`, 소스 트리 동일). 검토 9개 반영.
+- 2026-12-20 18:30, 브랜치 `ros/real-car` `a5ee589` 위, 이 문서와 같은 커밋. 런처·`zero_sign_filter`·EKF gyro yaw·오버레이·지하 리허설·1층 3회차 반영, 1층 2회차 수치 정정.
+- (처음) 2026-12-20, 브랜치 `ros/real-car`(base `34d19be`), 플러그인과 같은 커밋. 펌웨어 기준 `firmware/imu` `2161fa7`(브랜치 재구성 전 해시 `e717ee4`, 소스 트리 동일). 검토 9개 반영.

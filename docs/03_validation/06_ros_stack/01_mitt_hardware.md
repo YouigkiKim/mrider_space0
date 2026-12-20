@@ -66,6 +66,17 @@ ros2 run tf2_ros tf2_echo odom base_link     # 차를 손으로 1 m 밀어 본�
   `ros2 topic pub -r 50 --qos-reliability best_effort /mitt/dbw/command mitt_msgs/msg/DbwCommand "{}"`를 잠깐 띄우면
   `2 publishers on /mitt/dbw/command` ERROR가 나오고 플러그인이 명령을 멈추는지 본다. 끝나면 pub을 끄고 launch를 다시 띄운다.
 
+### 1.4 데모 흐름 (저장 지도 → AMCL → Nav2 goal)
+
+```bash
+MITT_DRY_RUN=1 ros2_ws/tools/real_car/mitt_real.sh demo   # 차 없이: 9개 역할의 명령과 MAP 경로 확인
+bash -n ros2_ws/tools/real_car/mitt_real.sh
+ros2_ws/tools/real_car/mitt_real.sh demo                  # 실차: SwC KILL에서 시작
+```
+
+- 2D Pose Estimate → 오버레이 SPREAD가 줄어드는지 → SwC 가운데(AUTO) → 앞쪽 3 m 넘게 Nav2 Goal.
+- 오버레이 왼쪽 위가 `LINK OK`, mode가 AUTONOMOUS, goal 상태가 바뀌는지 본다.
+
 ## 2. 통과 기준
 
 | 항목 | 기준 | 출처 |
@@ -83,6 +94,9 @@ ros2 run tf2_ros tf2_echo odom base_link     # 차를 손으로 1 m 밀어 본�
 | 명령 발행자 둘 | 다른 발행자가 보이면 명령을 멈추고, 다시 activate할 때까지 멈춰 있음 | 개발 기록 |
 | 첫 status 없음 | activate 실패(10 s), FATAL에 원인 힌트(`ROS_DOMAIN_ID`, `ROS_LOCALHOST_ONLY` 값) | — |
 | 실차 오도메트리 | 손으로 민 거리와 `odom → base_link` x가 같은 부호. 크기는 rollout 뒤 2 % 이내 | `docs/design/calibration.md` §2.3 |
+| 데모 흐름 | 저장 지도에서 AMCL이 수렴하고 Nav2 goal(앞쪽 3 m 넘게)에 도달. 그동안 링크 끊김·ESTOP 없음 | 데모 요구(2026-12-21) |
+| `-0.0` 조향 | `linear.x = -0.0`에서 ω 부호대로 조향(ω > 0 → 왼쪽) | 개발 기록 "`-0.0` 조향 반전" |
+| 오버레이 | status가 없으면 `LINK LOST`, 있으면 mode·faults·조향·속도, 지도 이름·AMCL 포즈 | 개발 기록 "RViz 텍스트 오버레이" |
 
 ## 3. 결과
 
@@ -105,9 +119,15 @@ PC: WSL2 Ubuntu 22.04, ROS 2 Humble, hardware_interface 2.54.4, ackermann_steeri
 | 2026-12-20 | 커밋 전 | 생명주기 테스트 10회 반복 (3개) | 10/10 통과 (회당 약 4.1 s) | ✅ |
 | 2026-12-20 | 커밋 전 | 검토 반영 뒤 launch 건식 평가 | 20/20 PASS | ✅ |
 | — | — | 연기 시험 (1.2) | 아직 안 함 | ⏳ |
-| — | — | 실차 (1.3) | 아직 안 함 | ⏳ |
+| 2026-12-20 | 펌웨어 `5475088` 이후 | 실차 (1.3) 상태 쪽 | 손으로 밀기 x 증가, `/odometry/filtered` 50 Hz, 지하 SLAM 맵핑 `maps/demo_20261220`(14:55) | ✅ |
 | 2026-12-20 | `ros/real-car` `5fc064b`, 펌웨어 `96db352` | 1층 SLAM 맵핑 (FlySky MANUAL, 한 바퀴 돌아 출발점 복귀) | 복도는 깔끔, 로비는 흩어짐. 출발점에서 `/odometry/filtered` 0.49 m, SLAM `map → odom` 19 m·24.6°. 고리 닫힘 실패 ([개발 기록](../../01_development/06_ros_stack/01_mitt_hardware_development.md), "1층 SLAM 맵핑 실패" 절) | ❌ 한계 |
-| 2026-12-20 | `ros/real-car` `755bbb9`, 펌웨어 `96db352` | 1층 SLAM 재시도 (`max_laser_range 16`, 벽 따라 천천히) | 출발점 근처 복귀인데 SLAM은 원점에서 14 m, 오른쪽 벽 두 겹. 중간에 구동 STALL 1회(재업로드로 재부팅) | ❌ 한계 |
+| 2026-12-20 | `ros/real-car` `755bbb9`, 펌웨어 `96db352` | 1층 SLAM 재시도 (`max_laser_range 16`, 벽 따라 천천히) | 출발점 근처 복귀인데 SLAM `map → odom` 18.5 m·−76°(처음 적은 "원점에서 14 m"는 잘못 잰 값), 오른쪽 벽 두 겹. 중간에 구동 STALL 1회(재업로드로 재부팅) | ❌ 한계 |
+| 2026-12-20 | `ros/real-car` `dc6c1cb`, 펌웨어 `5475088` | `-0.0` 조향 (차량 2, 바닥에 세움, `/cmd_vel_joy` `linear.x = -0.0`) | ω +0.3 → 목표 +13.75°(왼쪽 목표 한계), ω −0.3 → −19.23°, ω 0 → 0. 바퀴 +13.4 / −19.5 / +0.3°. 한계에서만 faults 4 | ✅ |
+| 2026-12-20 | `ros/real-car` `4d51067` | EKF gyro yaw (bag `floor1_slam_odomtrust_20261220_165021` 재생, 도메인 77) | 가장 큰 yaw 계단 122.5°(절대 yaw) → 0.5°(각속도). 정지 자이로 드리프트 0.003 °/s | ✅ |
+| 2026-12-20 | `ros/real-car` `f5e7f7c`, 펌웨어 `96db352` | 데모 흐름 1.4 (지하, `maps/demo_20261220`, 역할을 손으로 순서대로) | AMCL (5.65, 0.02) → goal (14.27, 2.19), 약 9 m 도달. 끝에 약 1.9 m 후진, 회전 중 faults 4 잠깐. Teensy 전원 약 20 s 끊김 1회(17:49:28), status 250 ms 끊김 1회 | ✅ (사고 2건 미해결) |
+| 2026-12-20 | `ros/real-car` `a5ee589` | `mitt_real.sh demo`/`up`/`map`/`overlay` 건식 실행 | 명령 출력 정상, `demo`의 렌더링된 배치 9칸 모두 `MAP` 포함 | ✅ |
+| 2026-12-20 | `ros/real-car` `a5ee589` | 오버레이 (가짜 status 50 Hz AUTONOMOUS·limit, 가짜 `/map`·`/amcl_pose`) | `LINK OK 50 Hz / AUTONOMOUS / limit`, 지도 크기 21.4 × 15.4 m, AMCL 포즈·퍼짐 표시. status 전·멈춘 2 s 뒤 `LINK LOST`. rviz2 프로파일 플러그인 오류 없음 | ✅ |
+| — | — | `mitt_real.sh demo` 한 명령으로 실차 | 아직 안 함 | ⏳ |
 
 생명주기 테스트가 확인한 것(가짜 Teensy, 200 Hz best-effort):
 

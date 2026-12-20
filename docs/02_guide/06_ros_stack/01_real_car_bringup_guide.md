@@ -9,9 +9,11 @@ Gazebo 자리에 `mitt_hardware/MittSystem` 플러그인과 Teensy(micro-ROS)가
 - 결정 이유: [개발 기록](../../01_development/06_ros_stack/01_mitt_hardware_development.md) · 결과: [검증](../../03_validation/06_ros_stack/01_mitt_hardware.md)
 
 > [!WARNING]
-> **펌웨어가 아직 `/mitt/dbw/command`를 구독하지 않는다(단계 ⑤ 전).** 지금은 조이스틱을 밀어도 차가 움직이지 않는다.
-> 상태 쪽(조향각·속도 → 오도메트리 → EKF → 지도)만 실차로 확인할 수 있다. 명령 구독이 들어간 펌웨어에서는
-> 차를 들어 올리거나 E-stop을 손에 쥔 상태로 시작한다(`docs/design/safety.md`).
+> **펌웨어는 AUTONOMOUS(SwC 가운데)에서 `/mitt/dbw/command`를 따른다.** 차는 바닥에서 실제로 움직인다.
+> 처음 띄울 때는 바퀴를 띄우거나 E-stop을 손에 쥐고 시작한다(`docs/design/safety.md`). MANUAL_RC에서는 RC만 차를 움직인다.
+
+> [!TIP]
+> **데모·실차 주행은 §5.1의 `mitt_real.sh` 한 명령으로 띄운다.** §5.2의 `real_stack.launch.py` 한 줄은 연기 시험과 트윈 비교용이다.
 
 ## 0. 무엇이 뜨나
 
@@ -130,7 +132,62 @@ ros2 topic echo --once /mitt/dbw/command --qos-reliability best_effort   # steer
 
 ## 5. 실차
 
-Teensy를 USB로 연결하고 RC 송신기를 켠다(MANUAL_RC). 그다음 한 명령으로 띄운다.
+Teensy를 USB로 연결하고 RC 송신기를 켠다. **SwC를 KILL(ESTOP)에 둔다.** 펌웨어는 ESTOP-NEUTRAL에서만 micro-ROS 세션을 만든다.
+
+### 5.1 한 명령으로: `mitt_real.sh` (권장)
+
+`ros2_ws/tools/real_car/mitt_real.sh`가 역할마다 터미널 하나씩, 앞 역할을 기다리며 순서대로 띄운다(이유는
+[개발 기록](../../01_development/06_ros_stack/01_mitt_hardware_development.md) "노트북 런처" 절).
+`setup_env.sh`, `MITT_VEHICLE=2`, `ROS_LOCALHOST_ONLY=0`은 스크립트가 맞춘다. terminator가 필요하다(`sudo apt install terminator`).
+
+```bash
+ros2_ws/tools/real_car/mitt_real.sh demo                    # 데모: 지하 지도 maps/demo_20261220.yaml에서 AMCL + Nav2
+ros2_ws/tools/real_car/mitt_real.sh up                      # 지도 없이: live SLAM + Nav2 (새 장소 맵핑)
+ros2_ws/tools/real_car/mitt_real.sh up maps/<이름>.yaml     # 저장한 지도에서 AMCL + Nav2
+ros2_ws/tools/real_car/mitt_real.sh savemap <이름>          # (SLAM 중, 다른 터미널) maps/<이름>.pgm/.yaml로 저장
+MITT_DRY_RUN=1 ros2_ws/tools/real_car/mitt_real.sh demo     # 실행하지 않고 명령만 출력
+```
+
+창 배치(`mitt_real.terminator`):
+
+| | 왼쪽 | 가운데 | 오른쪽 |
+|---|---|---|---|
+| 위 | 1 `agent` | 4 `map` (지도가 있으면 `loc` = map_server + AMCL, 없으면 `slam`) | 9 `overlay` |
+| 가운데 | 2 `stack` (플러그인·컨트롤러·라이다·조이스틱·twist_mux) | 5 `nav2` | 8 `bag` (Enter를 눌러야 기록) |
+| 아래 | 3 `ekf` | 6 `limits` (Nav2·teleop 속도 상한) | 7 `rviz` (`mitt_real_monitor.rviz`) |
+
+순서:
+
+1. `demo`(또는 `up`)를 실행한다. agent가 Teensy와 붙으면 2–7번이 차례로 뜬다. 각 칸은 기다리는 토픽을 출력한다.
+2. AMCL이면 RViz에서 **2D Pose Estimate**로 차의 위치·방향을 준다. 그 전에는 map 프레임에 아무것도 그려지지 않는다.
+3. RViz 오른쪽 위 오버레이에 지도 이름과 AMCL 퍼짐(SPREAD)이 작아졌는지 본다. 왼쪽 위 오버레이가 `LINK OK`인지 본다.
+4. SwC를 가운데(AUTONOMOUS)로 올린다. 오버레이 배경이 AUTONOMOUS 색으로 바뀐다.
+5. RViz **Nav2 Goal**로 목표를 준다. 차 앞쪽으로 **3 m 넘게** 떨어진 곳에 둔다(최소 회전반경 2.26 m, 가깝거나 옆이면 경로가 안 나온다).
+
+RViz 오버레이(`mitt_overlay.py`, `rviz_2d_overlay_plugins` 필요: `sudo apt install ros-humble-rviz-2d-overlay-plugins`):
+
+| 위치 | 토픽 | 내용 |
+|---|---|---|
+| 왼쪽 위 | `/overlay/state` | 링크(`LINK OK nn Hz`, status가 0.5 s 없으면 `LINK LOST`), mode, faults, 조향(목표), 속도, Nav2 goal 상태와 남은 거리 |
+| 오른쪽 위 | `/overlay/map` | 지도 파일과 출처(`AMCL on a saved map` / `live SLAM`), 크기·해상도, AMCL 포즈(x, y, yaw), 퍼짐 |
+
+자주 쓰는 설정(환경 변수, 전체 목록은 스크립트 머리말):
+
+| 변수 | 기본값 | 뜻 |
+|---|---|---|
+| `MAP` | (없음) | `loc`, `map`, `overlay` 역할의 지도 `.yaml` 절대경로. `up <지도>`가 채운다 |
+| `DEMO_MAP` | `maps/demo_20261220.yaml` | `demo`가 쓰는 지도 |
+| `MITT_EKF_YAW` | `gyro` | EKF yaw: `gyro`(IMU 각속도 + 바퀴 보조), `imu`(IMU 절대 yaw), `wheel`(`ekf_indoor.yaml`) |
+| `NAV_V` | 0.25 | Nav2 속도 상한(m/s) |
+| `TELEOP_V`, `TELEOP_W` | 0.25, 0.2 | 조이스틱 스케일 |
+| `TEENSY_DEV`, `LIDAR_DEV` | `/dev/serial/by-id`에서 찾음 | 못 찾으면 `/dev/ttyACM0`, `/dev/ttyUSB0` |
+
+- 하나만 다시 띄울 때는 그 칸에서 `mitt_real.sh <역할>`. 단, **agent와 Teensy 링크가 선 뒤에는 다른 역할을 껐다 켜지 않는다**
+  (노드가 들고 나는 부하로 세션이 끊긴 적이 있다). 다 끄고 다시 시작하려면 창을 닫고 `mitt_real.sh clean` 뒤 다시 `demo`.
+- 세션이 끊겼으면 SwC를 KILL로 내려야 펌웨어가 세션을 다시 만든다.
+
+### 5.2 직접 띄우기: `real_stack.launch.py`
+
 아래 `axis_angular:=2`는 F710 D 모드(WSL)일 때다. X 모드가 인식되는 PC라면 뺀다(§3).
 
 ```bash
@@ -214,4 +271,9 @@ ros2 run tf2_ros tf2_echo odom base_link               # 차를 손으로 밀면
 | 차 앞에 둔 물체가 스캔(RViz)에서 차 뒤에 보임, 좌우도 반대 | 라이다 0°가 차 뒤를 향하게 달림. 원본 URDF는 0°가 차 앞이라고 가정 | `vehicle2.yaml`의 `lidar_yaw_deg: 180`(차량 2는 이미 적혀 있음). 손을 라이다 앞 20–30 cm에 대서 스캔 0° 근처에 나오는지 확인 |
 | `/scan`이 1–2 Hz인데 라이다 모터는 평소 속도로 돎 | 라이다가 USB-C 멀티포트 어댑터 안의 USB 2.0 허브(Genesys `05e3:0610`)를 거쳐 usbip로 붙음. 데이터가 최대 3 s씩 끊겼고 깨진 바이트는 없었다. 다시 붙이기, 게임패드 빼기, 노드만 따로 띄우기로는 낫지 않았다 | 라이다를 노트북 본체 포트에 꽂고 다시 attach. 2026-12-20 차량 2: 허브 1.3 Hz → 본체 포트 11.9 Hz |
 | `/mitt/dbw/status`, `/imu/data`가 갑자기 멈춤. agent는 살아 있고 `usbipd list`는 `Attached` | Teensy USB 데이터가 끊김. agent가 3 s 동안 0 바이트를 읽었다(2026-12-20, 차를 손으로 움직이던 중). 선이 당겨진 것으로 추정, 미확정 | agent를 끈다 → `usbipd detach --busid <id>` → `usbipd attach --wsl --busid <id>` → agent를 다시 띄운다. launch는 status가 0.25 s 끊기면 속도 0을 내므로 그대로 두어도 되지만, 오도메트리는 끊긴 동안 멈춘다 |
-| IMU yaw가 갑자기 0 근처로 돌아가고 EKF 방향이 함께 튐 | 펌웨어가 IMU를 다시 초기화했다(`/imu/data` 약 11 s 끊김, 2026-12-20 04:10, status는 계속 들어옴). `ekf_indoor.yaml`의 `imu0`이 절대 yaw를 쓰므로 재초기화한 yaw가 그대로 들어온다 | 차가 서 있고 처음 방향 근처면 튐이 작다. 차가 돌아 있으면 그만큼 튄다. `imu0`에서 yaw를 빼고 yaw 각속도만 쓰는 안은 팀 결정 대기 |
+| IMU yaw가 갑자기 다른 값으로 바뀌고 EKF 방향이 함께 튐 | 펌웨어가 IMU를 다시 초기화했다(`/imu/data` 약 11–12 s 끊김). BNO085는 다시 초기화하면 yaw 영점을 새로 잡는다. 절대 yaw를 쓰는 `ekf_imu_yaw.yaml`·`ekf_indoor.yaml`이면 그대로 튄다 | `mitt_real.sh`의 기본 `MITT_EKF_YAW=gyro`(`ekf_gyro_yaw.yaml`)는 각속도만 써서 튀지 않는다. `real_stack.launch.py`만으로 띄웠다면 `ekf_indoor.yaml`이므로 튄다 |
+| 서 있는 차에서 스틱을 오른쪽으로 밀었는데 바퀴가 왼쪽으로 감 | joy가 스틱 가운데에서 `v = -0.0`을 보내 `atan(ωL/v)` 부호가 뒤집힘 | `zero_sign_filter`가 `twist_mux.launch.py`에 들어 있어야 한다(`dc6c1cb` 뒤 빌드). `ros2 node list`에 `/zero_sign_filter` 확인 |
+| 라이다 노드가 바로 죽음, 로그에 scan mode 빈 값·`std::bad_array_new_length` | apt `rplidar_node`가 이 A1과 맞지 않음 | `ros2_ws/src/rplidar_ros`를 소스로 받아 `colcon build`한다(git 무시). 설치하면 apt를 가린다 |
+| `nav2` 칸이 `/map`을 계속 기다림 | map_server의 `/map`은 transient_local로 한 번만 나온다. `loc`가 안 떴거나 지도 경로가 틀림 | 4번 칸 로그와 `MAP` 경로(절대경로 `.yaml`). `9f7dbce` 전 스크립트는 QoS가 달라 영원히 기다렸다 |
+| 오버레이가 `LINK LOST`, agent 칸에 세션 끊김 | 노트북 부하·노드 출입으로 micro-ROS 세션이 끊김 | SwC를 KILL로 내려 세션을 다시 만든다. 펌웨어 `5475088` 이상인지 확인. bag·다른 세션을 줄인다 |
+| Nav2 goal이 바로 실패 | goal이 가깝거나(약 3 m 안) 옆, 또는 "Starting point in lethal space" | goal을 앞쪽 멀리. AMCL 위치(2D Pose Estimate)를 다시 준다 |
