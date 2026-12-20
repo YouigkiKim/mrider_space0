@@ -1,7 +1,7 @@
 # Vehicle 2 — Final Report
 
 > [!NOTE]
-> **2026-12-21 갱신.** 머리 표의 "Fork commit"만 제출 직전에 채운다(남은 PR을 `main`에 병합한 뒤의 커밋).
+> **2026-12-21 제출본.** 이 보고서가 설명하는 fork 상태는 머리 표의 "Fork commit"이다.
 > 제출 마감은 **12/21 13:00 KST**, 그 시점의 fork 상태가 채점된다
 > ([공지 §5](../announcements/2026-12-21-final-demo.md#5-deliverables-and-deadlines)).
 
@@ -10,7 +10,7 @@
 | Team | Team 2 |
 | Members and tracks | 김석재 (SeokJaeKim) — Simulation & Validation (S) · 이민원 (Leem1nwon) — Chassis & Measurement (C) · 김영기 (YouigkiKim) — Electrical & Firmware (E) · 정다훈 (Jeong-dahun) — Software & Autonomy (W) |
 | Fork | https://github.com/YouigkiKim/mrider_space0 |
-| Fork commit this report describes | **제출 직전 기입** (`sim/real-bag-compare`, `gates/vehicle2`, 이 보고서의 PR을 병합한 뒤의 `main`) |
+| Fork commit this report describes | **`ac23224`** (팀 `main`, PR #12 병합, 2026-12-21). 이 칸을 채운 커밋은 그 바로 다음 커밋이고 이 칸 외에는 바꾸지 않았다 |
 | Firmware commit on the vehicle | **`96db352`** (`firmware/steer-drive`, 2026-12-20 16:11 커밋, 같은 날 오후 업로드). `main`의 `firmware/mitt_dbw`와 같은 트리. 12/20 Nav2 주행과 12/20–21 관문 측정이 모두 이 펌웨어다 |
 | Bring-up stage passed | **단계별 통과 기록 없음.** [safety.md §6](../../design/safety.md#6-bring-up-protocol-staged-wheels-off-first)의 순서를 지키지 못하고 2026-12-20에 Stage 5 수준(바닥 RC 주행)과 지하 Nav2 자율주행까지 갔다. Stage 0의 30분 USB 안정(§3)과 Stage 3의 failsafe matrix 전체 시험은 하지 못했다 → §4 "Failures we did not fix" |
 | **Known hardware loss** | **순정 제어박스(ECU, `JR1630RX`) 손상, 교체 불가.** 이 상태로 시연한다 → §4.1, §4.3 한계 |
