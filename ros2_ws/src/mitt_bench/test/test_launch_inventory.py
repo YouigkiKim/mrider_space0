@@ -63,6 +63,14 @@ def test_teleop_running_on_one_side_only_is_not_a_stack_difference():
     assert not [w for row, w in L.compare(TWIN, v) if row == 'UNEXPECTED']
 
 
+def test_the_teensy_node_is_a_sensor_source_but_a_lookalike_is_not():
+    v = _vehicle()
+    v['nodes'] += ['/mitt_dbw', '/mitt_dbw_extra']
+    rows = {what: row for row, what in L.compare(TWIN, v)}
+    assert rows['node /mitt_dbw: vehicle only'] == 'sensor data'
+    assert rows['node /mitt_dbw_extra: vehicle only'] == 'UNEXPECTED'
+
+
 def test_problems_names_what_is_not_up():
     assert L.problems(TWIN) == []
     broken = copy.deepcopy(TWIN)
