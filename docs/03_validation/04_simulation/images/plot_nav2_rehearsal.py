@@ -100,7 +100,10 @@ for (ax, bx), run in zip(axes, runs):
 
 with open(os.path.join(runs[0], 'summary.yaml')) as fh:
     s0 = yaml.safe_load(fh)
-fig.suptitle(f"Nav2 목표 리허설 · 루프 코스, SLAM 리허설 지도 · vehicle {s0['vehicle']} · "
+_place = {'loop_course.yaml': '루프 코스, SLAM 리허설 지도',
+          'basement_demo.yaml': '지하 데모 장소 트윈, 실차 SLAM 지도'}.get(
+    s0.get('course', 'loop_course.yaml'), s0.get('course', ''))
+fig.suptitle(f"Nav2 목표 리허설 · {_place} · vehicle {s0['vehicle']} · "
              f"{str(s0['date'])[:10]} · {s0['commit']}", fontsize=12.5)
 fig.tight_layout()
 fig.savefig(out, bbox_inches='tight', facecolor='white')
