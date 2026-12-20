@@ -171,7 +171,7 @@ Merge ladder, as it happened:
   - **2호차 AS5600은 장착 검증 기록이 없다.** 자석 간격을 보는 `as5600_check`의 결과 칸(`GAP OK`, AGC 40–90)이
     [test_bench.md](../../03_validation/01_firmware/test_bench.md) 결과 기록과 [03_signal_board.md](../../03_validation/01_firmware/03_signal_board.md) 5행에서 모두 비어 있다(`AGC = `, `거리 = mm`).
     트윈 대 실차 비교의 조향 속도도 "Merge 1 이후 AS5600으로 측정 예정"에서 멈춰 있다([01_sim_vs_real.md](../../03_validation/04_simulation/01_sim_vs_real.md)).
-    센서 검증을 건너뛴 채 통합 단계로 넘어가, 문제가 통합 당일 처음 드러났다.
+    벤치 검증 결과가 기록되지 않은 상태로 통합 단계에 들어갔고, 그래서 문제가 통합 당일 처음 드러났다.
 - **Change:**
   1. 원본이 정해 둔 대안(`dbw.md` §6 "single-turn conductive-plastic potentiometer", `calibration.md` §1)으로 바꿨다.
      가변저항 모듈을 오른쪽 앞 킹핀에 임시로 달고, AS5600 케이블을 그대로 썼다(와이퍼 → 핀 18). (Leem1nwon)
