@@ -139,7 +139,8 @@ void test_one_ping_failure_is_forgiven_by_the_next_success() {
   CHECK(fsm.connected());
 }
 
-void test_sync_every_10_s_and_two_failures_drop() {
+void test_sync_every_10_s_and_ten_failures_drop() {
+  static_assert(config::kSyncFailLimit == 10, "this test walks through 10 sync failures");
   SessionFsm fsm(kSteps);
   uint64_t now = 0;
   Connect(fsm, now);
@@ -151,21 +152,21 @@ void test_sync_every_10_s_and_two_failures_drop() {
   }
   CHECK(sync_at >= t0 + config::kSyncPeriodMs * kMs);
   CHECK(sync_at < t0 + config::kSyncPeriodMs * kMs + 2 * kMs);
-  // Agent restarted: pings work, syncs fail. Retry 1 s later, then drop (04 §9.1).
-  uint64_t t = sync_at + config::kSyncPeriodMs * kMs;
-  LinkAction a = LinkAction::kNone;
-  for (int pass = 0; pass < 2000 && a != LinkAction::kSync; ++pass) {
-    a = Pass(fsm, t += kMs, true, false);  // up to the next sync
+  // Agent busy: pings work, syncs fail. Retry every 1 s; the 10th failure in a row drops.
+  uint64_t t = sync_at;
+  for (int fail = 1; fail <= config::kSyncFailLimit; ++fail) {
+    uint64_t next = 0;
+    for (uint64_t u = t + kMs; u <= t + 10001 * kMs && next == 0; u += kMs) {
+      const LinkAction b = fsm.Next(u, true);
+      const bool is_sync = b == LinkAction::kSync;
+      fsm.Report(b, !is_sync, u);  // every ping answers, every sync fails
+      if (is_sync) next = u;
+    }
+    CHECK(next != 0);
+    if (fail > 1) CHECK(next >= t + config::kSyncRetryMs * kMs && next < t + config::kSyncRetryMs * kMs + 2 * kMs);
+    t = next;
+    if (fail < config::kSyncFailLimit) CHECK(fsm.connected());  // fewer than 10: not a drop
   }
-  CHECK(a == LinkAction::kSync);
-  CHECK(fsm.connected());  // one sync failure (and one ping failure) is not a drop
-  uint64_t retry_at = 0;
-  for (uint64_t u = t + kMs; u <= t + 1001 * kMs && retry_at == 0; u += kMs) {
-    const LinkAction b = fsm.Next(u, true);
-    fsm.Report(b, b == LinkAction::kPingConnected, u);
-    if (b == LinkAction::kSync) retry_at = u;
-  }
-  CHECK(retry_at >= t + config::kSyncRetryMs * kMs);
   CHECK(fsm.state() == LinkState::kDestroying);
   CHECK(fsm.drops() == 1);
 }
@@ -340,7 +341,7 @@ int main() {
   RUN_TEST(test_first_sync_has_three_tries);
   RUN_TEST(test_connected_pings_every_second_and_ten_failures_drop);
   RUN_TEST(test_one_ping_failure_is_forgiven_by_the_next_success);
-  RUN_TEST(test_sync_every_10_s_and_two_failures_drop);
+  RUN_TEST(test_sync_every_10_s_and_ten_failures_drop);
   RUN_TEST(test_requested_sync_runs_on_the_next_connected_pass);
   RUN_TEST(test_requested_sync_outside_a_session_changes_nothing);
   RUN_TEST(test_driving_tick_gap_stays_within_20_ms);

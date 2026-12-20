@@ -447,7 +447,12 @@ constexpr uint8_t kFirstSyncTries = 3;             // [POLICY]   step): 20 ms, u
 constexpr uint32_t kSyncPeriodMs = 10000;          // [POLICY] periodic sync every 10 s,
 constexpr int kSyncTimeoutMs = 10;                 // [POLICY]   at most 10 ms,
 constexpr uint32_t kSyncRetryMs = 1000;            // [POLICY]   1 s later after a failure,
-constexpr uint8_t kSyncFailLimit = 2;              // [POLICY]   2 failures in a row: drop
+constexpr uint8_t kSyncFailLimit = 10;             // [POLICY]   10 failures in a row: drop
+// kSyncFailLimit 2 -> 10, 2026-12-20 [POLICY]: with 2, two late 10 ms syncs 1 s apart closed the
+// session in ~1-2 s, faster than the 10-ping limit, and the car went to ESTOP (vehicle 2: 14:51,
+// 14:52 while mapping, 15:39:58 just after a Nav2 goal; /mitt/dbw/status gaps of 1-2.3 s, new
+// session, drive_ticks continuing, so no reset). The sync only stamps messages; it controls
+// nothing, so 10 misses (~10 s at the 1 s retry) match the ping limit.
 constexpr int kServiceReplyTimeoutMs = 10;         // [POLICY] all six services (parameter server
                                                    //   5, zero 1), not the 1000 ms default
 constexpr uint32_t kStampOffsetStepUs = 1000;      // [POLICY] a shrinking session offset is
