@@ -181,6 +181,9 @@ that is its real purpose. Present to your classmates, not to me.
 
 **Due Week 15.** The subsystem your track owns, in the repository, with its evidence.
 
+One submission per team on Canvas by 12/21, 13:00 (KST): a text entry with your fork URL and the
+commit hash your report describes. What is graded is the fork as it stands at that time.
+
 ### Rubric (100 points)
 
 | | Points | |
@@ -192,7 +195,9 @@ that is its real purpose. Present to your classmates, not to me.
 | **Failure analysis** | 10 | What did not work, why, and what you would do differently |
 
 **Adjusted by peer evaluation, up to ±15%** on your individual share. This is the only component
-peer evaluation touches; [how the adjustment is computed](teams.md#peer-evaluation).
+with that adjustment; [how it is computed](teams.md#peer-evaluation). The three team components are
+graded per team, but an individual may be given a different score where the
+[evidence warrants it](teams.md#effect-on-grade).
 
 ### On acceptance evidence
 
@@ -212,6 +217,9 @@ replication claim**.
 ## Final demo & presentation (20%)
 
 **Week 15, 12/21.** 15 minutes of presentation, 5 of questions, plus the live vehicle demo.
+
+Each team submits its slides (PDF) on Canvas by 12/21, 13:00 (KST), and still presents from its own
+laptop.
 
 ### Rubric (100 points)
 
