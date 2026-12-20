@@ -135,26 +135,26 @@ void test_averaged_reads_further_apart_than_the_limit_are_not_steady() {
 
 // ---- SteerGeometry with vehicle 2's pot constants ----------------------------------------------
 
-void test_vehicle_2_pot_constants_are_calibrated_for_c0_3231_to_3718() {
+void test_vehicle_2_pot_constants_are_calibrated_for_c0_3224_to_3708() {
   const VehicleParams v = Vehicle2Pot();
   const SteerGeometry g = ComputeSteerGeometry(v, kPotC0);
   CHECK(g.valid);
-  CHECK(Near(g.theta_left_deg, 15.75f, 0.01f));    // k (3719 - 3505)
-  CHECK(Near(g.theta_right_deg, -20.23f, 0.01f));  // k (3230 - 3505)
-  CHECK(ComputeSteerGeometry(v, 3231).valid);
-  CHECK(ComputeSteerGeometry(v, 3718).valid);
-  CHECK(!ComputeSteerGeometry(v, 3230).valid);
-  CHECK(!ComputeSteerGeometry(v, 3719).valid);
+  CHECK(Near(g.theta_left_deg, 15.55f, 0.01f));    // k (3709 - 3499)
+  CHECK(Near(g.theta_right_deg, -20.43f, 0.01f));  // k (3223 - 3499)
+  CHECK(ComputeSteerGeometry(v, 3224).valid);
+  CHECK(ComputeSteerGeometry(v, 3708).valid);
+  CHECK(!ComputeSteerGeometry(v, 3223).valid);
+  CHECK(!ComputeSteerGeometry(v, 3709).valid);
   CHECK(!ComputeSteerGeometry(v, 2048).valid);  // a c0 saved for the AS5600: zero again
   // c0 where the placeholder end angles put straight ahead: the ends are those angles.
-  const SteerGeometry e = ComputeSteerGeometry(v, 3508);
+  const SteerGeometry e = ComputeSteerGeometry(v, 3499);
   CHECK(Near(e.theta_left_deg, 15.52f, 0.05f));
   CHECK(Near(e.theta_right_deg, -20.46f, 0.05f));
 }
 
 // ---- ZeroGate in pot counts -------------------------------------------------------------------
 
-// 0.5 s within 0.2 deg (kZeroStableDeg): 2 counts with the pot k (0.147 deg), not 3 (0.221 deg).
+// 0.5 s within 0.2 deg (kZeroStableDeg): 2 counts with the pot k (0.148 deg), not 3 (0.222 deg).
 // This is the per-tick noise the pot sample must stay under for the zero service.
 void test_zero_takes_pot_noise_of_2_counts_but_not_3() {
   for (uint16_t noise : {uint16_t{2}, uint16_t{3}}) {
@@ -228,7 +228,7 @@ void test_pot_back_more_than_1_deg_away_latches_the_reference() {
   rig.Run(250);
   rig.angle = Pot(kPotAdcMax);  // GND off: the wiper at the top rail
   rig.Run(100);
-  rig.angle = Pot(kPotC0 + 20);  // back 1.47 deg away: may have slipped on its shaft
+  rig.angle = Pot(kPotC0 + 20);  // back 1.48 deg away: may have slipped on its shaft
   rig.Run(300);
   CHECK(rig.logic.angle_check().reference_latched());
   CHECK(!rig.logic.angle_check().ok());
@@ -244,7 +244,7 @@ int main() {
   RUN_TEST(test_spikes_at_either_end_are_dropped);
   RUN_TEST(test_a_value_at_a_rail_is_a_wire_off_or_a_short);
   RUN_TEST(test_averaged_reads_further_apart_than_the_limit_are_not_steady);
-  RUN_TEST(test_vehicle_2_pot_constants_are_calibrated_for_c0_3231_to_3718);
+  RUN_TEST(test_vehicle_2_pot_constants_are_calibrated_for_c0_3224_to_3708);
   RUN_TEST(test_zero_takes_pot_noise_of_2_counts_but_not_3);
   RUN_TEST(test_zero_rejects_a_pot_at_a_rail_as_no_reading);
   RUN_TEST(test_pot_status_angle_is_k_times_the_counts_from_c0);
