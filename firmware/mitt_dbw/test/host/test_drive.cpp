@@ -730,14 +730,15 @@ void test_stuck_channel_high_or_low_latches_also_at_small_v_ref() {
       DriveRig rig;
       rig.wheel.stuck = stuck;
       rig.rc.throttle = throttle;
-      CHECK(rig.RunUntil(IsLatched, 6000));
+      // watch 1's time plus the PI windup to u_noresp at the smallest v_ref (was a flat 6 s with
+      // the 2 s watch 1)
+      CHECK(rig.RunUntil(IsLatched, kDriveNoRespMs + 4000));
       CHECK(rig.latched == DriveWatch::kNoResponse || rig.latched == DriveWatch::kEncoder);
       CHECK(rig.max_abs_u <= rig.gains.effort_max + 1e-6f);
       CHECK(abs(rig.w.drive_ticks) <= 1);
     }
   }
-  // Turning fast (pushed at 1.0 m/s), watch 3 sees the direction changes long before watch 1's
-  // 1 s: a window of effort, then the latch.
+  // Turning fast (pushed at 1.0 m/s), watch 3 sees the direction changes long before watch 1: a window of effort, then the latch.
   for (const Stuck stuck : {Stuck::kAHigh, Stuck::kBLow}) {
     DriveRig rig;
     rig.wheel.stuck = stuck;

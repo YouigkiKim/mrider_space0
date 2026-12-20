@@ -304,10 +304,15 @@ constexpr int32_t kDriveFirstMoveTicks = 2;      // [POLICY] first-move cap unti
 //   effort past u_noresp (FF 0.09 + I up to 0.10). 2 s covers it down to ~0.08 m/s.
 // Watch 3 (K) is unchanged: below 0.5 m/s even a fully stuck channel gives <= K changes per window
 // (test_input.cpp), so it cannot fire at the speeds driven here.
-constexpr uint32_t kDriveNoRespMs = 2000;        // [POLICY] watch 1: no motion under effort, 2 s
+// 2026-12-20 evening [POLICY], team decision: watches 1 and 4 latched too often in normal driving
+// (15:49:55, Nav2 creeping back and forth at full steering lock, no wall touched). 2 s -> 4 s
+// covers the ~14 cm blind stretch down to ~0.04 m/s; 0.8 s -> 1.5 s covers it down to ~0.1 m/s.
+// The cost: a dead encoder now takes up to 4 s to stop the car, with the effort still capped at
+// kDriveEffortMaxDefault. Watches 2 and 3 are unchanged.
+constexpr uint32_t kDriveNoRespMs = 4000;        // [POLICY] watch 1: no motion under effort, 4 s
 constexpr uint32_t kDriveStartPolarityMs = 200;  // [POLICY] watch 2: start polarity is checked
                                                  //   after CRP lasted 200 ms
-constexpr uint32_t kDriveRunDropMs = 800;        // [POLICY] watch 4: effort held for 0.8 s: latch
+constexpr uint32_t kDriveRunDropMs = 1500;       // [POLICY] watch 4: effort held for 1.5 s: latch
 // AUTONOMOUS speed deadband, team default (04 §7 has none: "목표 = command.speed"). FF adds
 // sign(v_ref) x u_static, so any nonzero command, even 1e-6 m/s left over on the laptop side,
 // pushes with at least u_static and never reaches CRP: the car creeps (06-bench-test.md 5a "no
