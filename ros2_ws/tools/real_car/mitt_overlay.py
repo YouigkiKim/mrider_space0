@@ -13,6 +13,9 @@ displays need only the topic.
 
 It also prints mode and fault changes and link gaps to its terminal, like status_watch.py did,
 so it replaces that script in the terminator layout. Reads only: it publishes nothing to the car.
+Status (~200 Hz) and command (100 Hz) arrive raw and only the latest is decoded, twice a second:
+decoding all ~300 msg/s took ~60 % of a core and a link drop followed (2026-12-20 20:56).
+Mode and fault changes are therefore sampled at 2 Hz (a 50 ms 'limit' flicker may not print).
 Fault bits (mitt_msgs/DbwStatus): 1 angle, 2 setpoint stale, 4 at limit, 8 stall, 16 RC loss,
 32 over-current.
 """
@@ -24,6 +27,7 @@ import rclpy
 import rclpy.executors
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy, qos_profile_sensor_data
+from rclpy.serialization import deserialize_message
 from action_msgs.msg import GoalStatus, GoalStatusArray
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from nav_msgs.msg import OccupancyGrid
@@ -70,8 +74,10 @@ class Overlay(Node):
         self.amcl = None
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                              reliability=ReliabilityPolicy.RELIABLE)
-        self.create_subscription(DbwStatus, "/mitt/dbw/status", self.on_status, qos_profile_sensor_data)
-        self.create_subscription(DbwCommand, "/mitt/dbw/command", self.on_cmd, qos_profile_sensor_data)
+        self.status_raw = None
+        self.cmd_raw = None
+        self.create_subscription(DbwStatus, "/mitt/dbw/status", self.on_status, qos_profile_sensor_data, raw=True)
+        self.create_subscription(DbwCommand, "/mitt/dbw/command", self.on_cmd, qos_profile_sensor_data, raw=True)
         self.create_subscription(GoalStatusArray, "/navigate_to_pose/_action/status", self.on_goal, latched)
         self.create_subscription(NavigateToPose.Impl.FeedbackMessage, "/navigate_to_pose/_action/feedback",
                                  self.on_feedback, 10)
@@ -84,21 +90,29 @@ class Overlay(Node):
         print(time.strftime("%H:%M:%S"), "overlay up, map:", src, flush=True)
 
     # ---- inputs: keep the latest, do the work in the timer ----
-    def on_status(self, m):
+    def on_status(self, raw):  # bytes: no decoding here, ~200 Hz
         now = time.time()
         if self.status_t is not None and now - self.status_t > 2.0:
             print(time.strftime("%H:%M:%S"), "LINK   status back after %.1f s" % (now - self.status_t), flush=True)
-        self.status, self.status_t = m, now
+        self.status_raw, self.status_t = raw, now
         self.status_n += 1
-        key = (m.mode, m.faults)
-        if key != self.last_key:
-            print(time.strftime("%H:%M:%S"), "CHANGE %-10s faults %-14s steer %+6.2f set %+6.2f deg"
-                  % (MODES.get(m.mode, "?"), self.faults(m.faults), math.degrees(m.steering_angle),
-                     math.degrees(m.steering_setpoint)), flush=True)
-            self.last_key = key
 
-    def on_cmd(self, m):
-        self.cmd = m
+    def on_cmd(self, raw):
+        self.cmd_raw = raw
+
+    def decode_latest(self):
+        if self.status_raw is not None:
+            m = self.status = deserialize_message(self.status_raw, DbwStatus)
+            self.status_raw = None
+            key = (m.mode, m.faults)
+            if key != self.last_key:
+                print(time.strftime("%H:%M:%S"), "CHANGE %-10s faults %-14s steer %+6.2f set %+6.2f deg"
+                      % (MODES.get(m.mode, "?"), self.faults(m.faults), math.degrees(m.steering_angle),
+                         math.degrees(m.steering_setpoint)), flush=True)
+                self.last_key = key
+        if self.cmd_raw is not None:
+            self.cmd = deserialize_message(self.cmd_raw, DbwCommand)
+            self.cmd_raw = None
 
     def on_goal(self, m):
         if m.status_list:
@@ -136,6 +150,7 @@ class Overlay(Node):
 
     def on_timer(self):
         now = time.time()
+        self.decode_latest()
         if now - self.rate_t0 >= 2.0:
             self.rate_hz = self.status_n / (now - self.rate_t0)
             self.status_n, self.rate_t0 = 0, now
