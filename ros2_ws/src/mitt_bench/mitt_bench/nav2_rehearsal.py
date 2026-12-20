@@ -38,6 +38,7 @@ import yaml
 
 from mitt_bench import course as courselib
 from mitt_bench import launch_inventory as inv
+from mitt_bench import map_world
 from mitt_bench import nav_goals
 from mitt_bench.sim_vs_real import _existing_dir, _git_state
 from mitt_bench.slam_rehearsal import _start, _stop
@@ -224,6 +225,8 @@ def main(argv=None):
     ap.add_argument('--out', required=True)
     ap.add_argument('--video', help='where the video goes (default <out>/record/video.mp4)')
     ap.add_argument('--vehicle', default='2')
+    ap.add_argument('--world', help='course or map-world YAML (default: the loop course); '
+                    'its name.sdf must be in mitt_sim/worlds, the car spawns at its start')
     ap.add_argument('--speedup', default='2')
     ap.add_argument('--goals', help='a YAML list of {name, x, y, yaw_deg} (default: the loop course)')
     ap.add_argument('--xy-tolerance', type=float,
@@ -242,9 +245,10 @@ def main(argv=None):
     if args.goals:
         with open(args.goals) as fh:
             goals = yaml.safe_load(fh)
-    course_yaml = os.path.join(get_package_share_directory('mitt_sim'), 'config', 'courses',
-                               'loop_course.yaml')
-    course = courselib.Course.load(course_yaml)
+    course_yaml = os.path.abspath(args.world) if args.world else os.path.join(
+        get_package_share_directory('mitt_sim'), 'config', 'courses', 'loop_course.yaml')
+    course = map_world.load_world(course_yaml)
+    sx, sy, syaw = course.start
     commit = _git_state(_existing_dir(out))
     # this process subscribes to Gazebo too, so the partition goes into its own environment
     os.environ['GZ_PARTITION'] = f'nav2_rehearsal_{os.getpid()}'
@@ -255,7 +259,8 @@ def main(argv=None):
     restarts = 0
     try:
         procs.append(_start(['ros2', 'launch', 'mitt_bringup', 'sim.launch.py',
-                             f'vehicle:={args.vehicle}', 'world:=loop_course.sdf',
+                             f'vehicle:={args.vehicle}', f'world:={course.name}.sdf',
+                             f'x:={sx}', f'y:={sy}', f'yaw:={syaw}',
                              'gz_args:=-r -s'], log, env))
         t0 = time.monotonic()
         while inv.problems(inv.record(timeout=5.0)):
@@ -284,6 +289,7 @@ def main(argv=None):
         goal_marks = ';'.join(f"{g['x']},{g['y']},{g['yaw_deg']}" for g in goals)
         procs.append(_start(['ros2', 'run', 'mitt_bench', 'record_course', '--ros-args',
                              '-p', f'out_dir:={rec_dir}', '-p', f'speedup:={float(args.speedup)}',
+                             '-p', f'course:={course_yaml}',
                              '-p', f'title:=MRider twin - vehicle {args.vehicle} - '
                                    'Nav2 goals on the saved map',
                              '-p', 'estimate:=AMCL',
@@ -307,7 +313,7 @@ def main(argv=None):
         'date': datetime.now().strftime('%Y-%m-%d'),
         'commit': commit,
         'vehicle': args.vehicle,
-        'course': 'loop_course.yaml',
+        'course': os.path.basename(course_yaml),
         'map': os.path.basename(map_yaml),
         'planner_radius_m': round(radius, 3),
         'goal_checker': checker,

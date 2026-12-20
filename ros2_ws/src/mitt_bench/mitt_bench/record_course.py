@@ -35,7 +35,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 from tf2_ros import Buffer, TransformListener
 
-from mitt_bench import course as courselib
+from mitt_bench import map_world
 from mitt_bench.sim_vs_real import _subscribe_truth
 
 W, H = 960, 640                      # one panel; the video is two of them side by side plus bands
@@ -67,7 +67,7 @@ class RecordCourse(Node):
                 name, default, ParameterDescriptor(dynamic_typing=True)).value
 
         share = get_package_share_directory('mitt_sim')
-        self.course = courselib.Course.load(
+        self.course = map_world.load_world(
             p('course', os.path.join(share, 'config', 'courses', 'loop_course.yaml')))
         self.out_dir = p('out_dir', 'course_run')
         self.speedup = float(p('speedup', 2.0))
