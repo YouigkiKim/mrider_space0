@@ -8,12 +8,35 @@ MRider DBW 펌웨어(Teensy 4.1)의 **현재 구조, 개발 환경, 개발 과�
   `docs/02_guide/01_firmware/01_teensy_guide.md`에 있다. 이 문서는 그 내용을 반복하지 않는다.
 - **설계의 원본:** `docs/design/dbw.md` §9–12, `docs/design/safety.md`. **절차의 원본:** `docs/build/04-firmware.md`.
   이 문서와 원본이 다르면 원본이 맞다.
-- **마지막 갱신:** 2026-11-24 · 브랜치 `firmware/steering` · `pwm_effort_check` `71c236e` (Teensy → 모터 구동 확인, 7.9·7.10)
+- **마지막 갱신:** 2026-12-20 · 브랜치 `firmware/imu` · `2161fa7` (현재 상태 1.1절, 브랜치·커밋 8절, 팀 결정 대기 9절, 알려진 문제 10절)
+  - 그 전 갱신: 2026-11-24 · 브랜치 `firmware/steering` · `pwm_effort_check` `71c236e` (Teensy → 모터 구동 확인, 7.9·7.10)
 - **경로 표기:** 모든 경로는 **저장소 루트** 기준이다. 저장소 밖 경로는 출처(공식 문서의 설치 위치, 도구 기본값)를 함께 적었다.
 
 ---
 
 ## 1. 한눈에 보기
+
+### 1.1 현재 상태 (2026-12-20)
+
+펌웨어는 [통합 펌웨어 설계](04_integrated_firmware_design.md)와 [코드 구조](06_firmware_code_structure.md)대로
+다시 만들었다. 아래 단계 번호 ①–⑤는 코드 구조 문서 8절의 **구현 단계**다(`docs/design/safety.md`의 Stage 0–5와 다르다).
+4–5절의 구조 설명은 Stage 0 시점(2026-11-24) 기록이다.
+
+| 항목 | 상태 | 자세히 |
+|---|---|---|
+| 구현 단계 ①–③ | **끝.** ③ 정지·재허가: 2호차에서 arm → `MANUAL_RC`, SwC KILL 뒤 재허가를 확인했다(2026-12-19). 그때 빌드는 커밋 전 작업 트리였다(바탕 `ee9369e`에 `kSteerSensorUsed`와 Z1 부팅 조건 끔을 더한 상태로, 같은 소스의 커밋은 없다). 확인 내용은 `77f87e6`·`b0d8229` 커밋 메시지에 있다 | [코드 구조](06_firmware_code_structure.md) 8절 |
+| 출력 | 상한 `kSteerEffortCeiling`·`kDriveEffortCeiling`이 **0**이다(`firmware/mitt_dbw/include/config/mitt_config.h`, `[POLICY]` 구현 단계 ③). arm해도 두 펄스는 1500 µs라서 **Teensy는 아직 차를 움직이지 않는다** | 9.1절 |
+| 2호차 조향각 | AS5600 대신 **핀 18 가변저항**으로 읽는다. `kSteerSensorUsed = false`라서 각도 이상은 arm·정지 조건이 아니다(`FAULT_ENCODER`는 그대로 보고) | 조향 가변저항 개발 기록(브랜치 `firmware/steer-pot`의 `07_steer_pot_development.md`) |
+| IMU | BNO085(Wire1)를 읽어 `/imu/data`로 보낸다. 2호차에서 119.8–127.1 /s(2026-12-20, `2161fa7`[^fw1220]). 축 방향 시험은 아직 안 했다 | IMU 개발 기록(`08_imu_development.md`) |
+| 구동 엔코더 | 값이 잘 들어오는 것을 팀이 확인했다(2026-12-20). `meters_per_tick`은 아직 임시값이다(10절) | — |
+| ④ 조향 루프·⑤ 구동 | **진행 중** — 브랜치 `firmware/steer-drive` | 8절 |
+| 노트북 쪽 | 조이스틱 직접 조종 `ros/joy-direct`(`856ff19`, 기록은 [`10_joy_direct_development.md`](10_joy_direct_development.md), 그 브랜치에서는 `09_…`), 실차 스택 `ros/real-car` 진행 중 | 8절 |
+
+[^fw1220]: 2026-12-20 측정은 커밋 전 작업 트리로 했고, 측정한 소스는 고치지 않은 채 01:58–01:59에 커밋했다.
+    IMU 측정(01:20–01:39)의 원래 해시는 `addd21a`(브랜치 재구성 전 해시, `2161fa7`과는 가변저항 상수와 그 테스트만 다르다),
+    01:50 이후 측정의 원래 해시는 `e717ee4`(브랜치 재구성 전 해시, 소스 트리 동일)다.
+
+### 1.2 Stage 0 시점 기록 (2026-11-24)
 
 - **현재 단계:** Stage 0 — **센싱만** 한다. 아무것도 구동하지 않는다.
   - 조향각 센서(AS5600)와 구동 엔코더를 200 Hz로 읽어 ROS 2로 보낸다.
@@ -402,6 +425,20 @@ AS5600 (I²C, 핀 18/19) ──raw 0..4095──▶ calib::RawToRad ──θ─�
   - 끝나면 **50 Hz로 되돌린 뒤** 드라이버를 켠다.
 - **켜는 순서:** Teensy(1500 µs) → 수신기·MUX → **드라이버 마지막**. 드라이버가 켜질 때 정지가 아닌 입력을 보면 ERR 2번 깜빡이며 거부한다(`03-electrical.md` §3.5).
 
+### 7.11 이후 기록 (2026-12-14 – 12-20)
+
+이후 개발 과정은 주제별 문서에 따로 적었다. 여기서는 어디에 있는지만 적는다.
+
+- **통합 펌웨어 설계·요구사항·코드 구조 (2026-12-14 – 12-17):** Stage 0 코드를 [통합 펌웨어 설계](04_integrated_firmware_design.md)대로
+  다시 짜기로 했다. 공식 문서 요구사항 대조는 [요구사항 추적](05_firmware_requirements.md), 파일·클래스 배치와 구현 단계는 [코드 구조](06_firmware_code_structure.md)에 있다.
+- **2호차 조향 가변저항 (2026-12-19 – 12-20):** AS5600을 쓸 수 없어 핀 18 가변저항으로 바꾼 이유, 보정, 왼쪽 끝 +21° 문제는
+  브랜치 `firmware/steer-pot`의 조향 가변저항 개발 기록(`docs/01_development/01_firmware/07_steer_pot_development.md`)에 있다.
+- **IMU (2026-12-19 – 12-20):** BNO085 구현, `/imu/data`가 띄엄띄엄 들어온 문제와 서보 PWM 패드 수정(`577f749`)은
+  IMU 개발 기록(`docs/01_development/01_firmware/08_imu_development.md`)에 있다.
+- **조이스틱 직접 조종 (2026-12-20):** 노트북 쪽 `mitt_joy_direct` 기록은 브랜치 `ros/joy-direct`의
+  `docs/01_development/01_firmware/09_joy_direct_development.md`에 있고, 이 폴더에는
+  [`10_joy_direct_development.md`](10_joy_direct_development.md)로 옮겨 두었다(09는 `09_tunning`이 쓴다).
+
 ---
 
 ## 8. 브랜치와 커밋 규칙
@@ -436,14 +473,68 @@ AS5600 (I²C, 핀 18/19) ──raw 0..4095──▶ calib::RawToRad ──θ─�
   - 교수님 저장소의 자동 작업(문서 배포, 빌드 검사)이 팀 저장소에서도 `main` push 때 실행되어 실패 메일이 온다.
   - 팀 저장소에서 Settings → Actions → "Disable actions"로 끄는 것을 권장.
 
+### 8.1 지금의 브랜치와 커밋 (2026-12-20)
+
+통합 펌웨어부터는 위 그림 대신 아래 순서로 쌓았다. 날짜는 커밋 작성 시각(KST)이다.
+
+```
+firmware/integrated   ①–③ 구현 단계, 2호차 상수
+ └─ firmware/steer-pot   2호차 조향 가변저항
+     └─ firmware/imu        서보 PWM 패드, IMU          ← 이 문서의 브랜치
+         └─ firmware/steer-drive   ④ 조향 루프·⑤ 구동 (진행 중)
+```
+
+| 브랜치 | 커밋 | 내용 | 원격 |
+|---|---|---|---|
+| `firmware/integrated` | `4b9af0f`·`6ddf050` (12-17), `4fbcf25` (12-18), `ee9369e` (12-19), `77f87e6`·`b0d8229` (12-20) | ① 뼈대, ② Stage 0 동등, ③ 정지·재허가, 2호차 상수, `kSteerSensorUsed`, Z1 래치 제거 | `origin`에 `b0d8229`까지 있음 |
+| `firmware/steer-pot` | `bffc9c4` (12-20 00:07), `8e76e33` (12-20 01:59) | 핀 18 가변저항으로 조향각 읽기, 2호차 재보정. 그 전에 bench `pot_check`(`9f42e42`)와 `firmware/integrated` merge(`8311204`)가 있다 | `origin`은 `bffc9c4`까지. `8e76e33`은 push 전 |
+| `firmware/imu` | `577f749`, `2161fa7` (12-20 01:58) | 서보 PWM 핀 2·3 패드를 약한 출력·느린 엣지로, BNO085 → `/imu/data` | push 전 |
+| `firmware/steer-drive` | `2161fa7` 위에 `2f6abe6`·`4b0b719` (12-20 04:10), 진행 중 | bench `pwm_effort_check_pot`, ④ 조향 위치 루프, ⑤ 구동·자율. 출력 상한은 아직 0 | push 전 |
+| `ros/joy-direct` | `856ff19` (12-20 03:03) | 노트북: 게임패드 스틱 → `/mitt/dbw/command` | push 전 |
+| `ros/real-car` | `75acbe3` (12-20 03:29), 진행 중 | 노트북: `mitt_hardware` 플러그인과 실차 launch | push 전 |
+
+- `e717ee4`는 브랜치를 다시 쌓기 전의 커밋이다(그 전 순서: 패드 `b72b754` → IMU `addd21a` → 재보정 `e717ee4`).
+  다시 쌓은 순서는 재보정 `8e76e33` → 패드 `577f749` → IMU `2161fa7`이고, `e717ee4`와 `2161fa7`은 소스 트리가 같다.
+- `firmware/imu`, `firmware/steer-pot`의 차이와 측정 때 쓴 해시는 각 개발 기록(7.11절)의 커밋 표에 있다.
+
 ---
 
 ## 9. 다음 단계 로드맵
 
+### 9.1 지금 위치 (2026-12-20)
+
+- 구현 단계 ①–③이 끝났고 ④ 조향 루프·⑤ 구동을 `firmware/steer-drive`에서 하고 있다(1.1절).
+- 그 전에 남은 일
+  - IMU 축 부호 시험 → `firmware/imu`를 `firmware/integrated`에 합침(IMU 개발 기록 `08_imu_development.md` 7장)
+  - 가변저항 한 틱 튐 확인 → `kSteerSensorUsed = true`를 따로 커밋(브랜치 `firmware/steer-pot`의 `07_steer_pot_development.md` 7장).
+    그 전에는 조향 위치 루프를 차에서 돌리지 않는다
+  - 출력 상한(지금 0)을 올리는 것은 ④·⑤ 단계에서 한다
+
+### 9.2 팀 결정 대기 (2026-12-20)
+
+한 줄씩만 적는다. 선택지와 이유는 [통합 펌웨어 설계](04_integrated_firmware_design.md) 11절(X20은 12절)과 각 개발 기록에 있다.
+
+| 항목 | 지금 코드 | 정할 것 |
+|---|---|---|
+| **X20** | IMU 가속도 간격 18 ms, 최대 나이 30 ms(구현 쪽 선택, `firmware/mitt_dbw/include/config/mitt_config.h`) | 이 값을 원본 요구(세 값 ≥ 100 Hz)와 다른 점으로 받아들일지, 최대 나이를 설계값 20 ms로 돌릴지 |
+| **T1** | `Wire1` 100 kHz | 400 kHz로 올릴지(풀업 측정 뒤) |
+| **V1** | 조향 목표 한계 = 끝각 − 1.5°. 끝각은 k·(c_L − c0), k·(c_R − c0)로 계산해 지금 c0 3503에서 +15.89° / −20.09°, 목표 한계 +14.39° / −18.59°다. k는 자리표시자 끝각(+15.52° / −20.46°)으로 정했다 | 소프트 한계로 자를지, 기구를 고칠지. 끝각 실측 |
+| **V2** | `steering_angle` = 앞 오른쪽 바퀴 각(2호차 가변저항도 앞 오른쪽 킹핀) | 그대로 둘지, 자전거 모델 각으로 바꿀지(시뮬레이션 팀과) |
+| **S1** | 부팅 뒤 한 번도 연결 안 됐으면 arm 허용, 연결 뒤 끊기면 막음(설계 v3 기본안, `firmware/mitt_dbw/src/core/supervisor.cpp`) | 기본안 확정 |
+| **핀 18 `[POLICY]`** | 2호차 가변저항을 핀 18(A4) 아날로그로 읽음(팀 2026-12-19). 원본 핀 표(`docs/build/04-firmware.md` §4.1)에서 핀 18은 I²C SDA | 원본과 다른 것을 확정하고 이유를 남김 |
+| **`kSteerSensorUsed`** | `false`: 각도 이상이 arm·정지 조건이 아님 | `true`로 바꿀 시점(9.1절 조건) |
+| **Layer B 안 B** | 소프트웨어 정지는 게이트를 유지(G1). Layer B가 끝나도 게이트가 그대로 | Layer B가 끝날 때 게이트를 내릴지(10절) |
+
+- **Z1은 결정됐다:** 드라이버 영점 래치를 통째로 뺐다(팀 2026-12-19, `b0d8229`).
+  통합 설계 11절 Z1 행의 "부팅 조건만 뺌"은 그 전 판이다.
+
+### 9.3 Stage 0 시점 로드맵 (2026-11-24 기록)
+
 - **지금 위치 (2026-11-24):** 수신기 → Teensy(i-BUS), Teensy → 모터(열린 루프) 확인 완료.
 - **바로 다음 단계: 센서를 차량에 장착** — AS5600(킹핀), 홀센서(구동 허브), IMU. 그 뒤에 아래를 한다.
   - Stage 0 gate(차량): wrap 검사, k·c0 보정, USB 30분 안정성
-  - `pwm_effort_check`로 effort 부호(`kSteerEffortSign`), 펄스 끊김 시 정지(리셋 버튼), hang 시험(`H`), 프레임 속도 측정
+  - `pwm_effort_check`로 effort 부호 확인(반대면 배선을 고친다. 부호 상수는 두지 않는다 — [통합 펌웨어 설계](04_integrated_firmware_design.md) 6절),
+    펄스 끊김 시 정지(리셋 버튼), hang 시험(`H`), 프레임 속도 측정
   - 조향 위치 루프(아래 `firmware/steering` 행)
 
 | 브랜치 | 추가할 것 | 함께 할 배선 | 통과 기준 (gate) |
@@ -470,6 +561,18 @@ AS5600 (I²C, 핀 18/19) ──raw 0..4095──▶ calib::RawToRad ──θ─�
 - **bench 스케치의 보정값 복사본**: `pwm_effort_check.cpp`는 `kSteerDegPerCount`를 따로 들고 있다. 측정값을 바꾸면
   두 곳을 같이 바꾼다.
 - **`[MEASURE]` 값은 아직 전부 자리표시자다.** 측정 전에는 각도·속도의 절대값을 믿지 않는다.
+
+### 10.1 2026-12-20 추가
+
+| 문제 | 내용 | 지금 할 일 | 자세히 |
+|---|---|---|---|
+| **Layer B → A 복귀 때 뒤로 구름** (2026-12-19) | 2호차에서 SwC 가운데로 둔 채 SwA를 오가자 차가 뒤로 굴렀다. 원인 미확정 | 임시 절차: Layer B에서 나올 때 **SwC KILL → SwA 위 → SwC 가운데**. 펌웨어가 Layer B 끝에서 게이트를 내릴지는 팀 결정(9.2절 안 B) | 브랜치 `firmware/steer-pot`의 조향 벤치 검증(`docs/03_validation/01_firmware/02_steering_bench.md`) 4절 |
+| **왼쪽 끝 +21°** (2026-12-20) | 펌웨어가 같은 자리를 `pot_check`보다 약 50 counts 크게 읽었다. 원인 미확인 | 다시 나오면 그 자리에서 `pot_check` 값과 비교 | `07_steer_pot_development.md`(브랜치 `firmware/steer-pot`) 6장 |
+| **IMU 축 부호 시험 안 함** | 반시계 90° → yaw +90°인지 아직 안 봤다 | URDF `base_link → imu_link` 회전을 정하기 전에 시험 | IMU 개발 기록(`08_imu_development.md`) 6장 |
+| **IMU 한 단계가 틱을 넘음** | 패드 수정 뒤에도 IMU 한 단계 최대 5.26 ms(틱 4.8 ms), 1초 구간 91개 중 3개에서 4 ms 넘음(2026-12-20, 저장소 밖 진단 빌드, 바탕 `bffc9c4`). 30초당 5.3 ms 넘은 틱은 IMU 빌드(`2161fa7`과 IMU 코드가 같은 빌드, 1.1절 각주) 11–20개, IMU 없는 `bffc9c4` 13–14개 | 여유값을 늘리거나 T1(400 kHz) | IMU 개발 기록(`08_imu_development.md`) 6장, IMU 검증(`docs/03_validation/01_firmware/05_imu.md`) |
+| **`meters_per_tick` 임시값** | `kMetersPerTick = 0.643f / 36.0f`(약 17.9 mm/틱, 굴림 둘레와 계산한 36 counts/rev). `kDriveTicksSign = +1`도 아직 확인 전 | 10 m 굴림 측정(`docs/design/calibration.md` §2.1), 앞으로 밀어 부호 확인 | `firmware/mitt_dbw/include/config/vehicle_config.h` |
+| **노트북 쪽 1.14 s 멈춤** | `/mitt/dbw/status`·`/imu/data`가 함께 약 1.14 s 멈췄다가 몰려 왔다(70 s 기록에서 두 번, 33.4 s 간격). 약 290 s `/imu/data` 기록에서도 1.1–1.2 s 끊김이 약 33초마다 되풀이됐다(2026-12-20, `2161fa7`과 IMU 코드가 같은 빌드, 1.1절 각주). 펌웨어 문제는 아닌 것으로 추정 | agent·노트북 쪽에서 따로 조사 | IMU 개발 기록(`08_imu_development.md`) 6장 |
+| **Teensy 토픽이 안 보임** | `ros2_ws/setup_env.sh`가 `ROS_LOCALHOST_ONLY=1`을 내보낸다. micro-ROS agent는 이 값을 무시해서, 1인 채로 띄운 CLI·노드는 Teensy 토픽을 못 본다 | `source setup_env.sh` 뒤 `export ROS_LOCALHOST_ONLY=0`. 설정 가이드 갱신은 `ros/joy-direct` 브랜치에 있다 | — |
 
 ---
 

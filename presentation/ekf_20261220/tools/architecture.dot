@@ -1,0 +1,42 @@
+// Usage: FONTCONFIG_FILE=<fonts.conf with /mnt/c/Windows/Fonts> dot -Tpng -Gdpi=160 architecture.dot -o ../01_ekf_architecture.png  (and -Tsvg)
+// EKF architecture of vehicle 2 as run for the 2026-12-21 demo (ekf_indoor.yaml + ekf_gyro_yaw.yaml).
+digraph G {
+  rankdir=TB; nodesep=0.5; ranksep=0.45; fontname="Malgun Gothic"; newrank=true;
+  labelloc=t; fontsize=22; label="차량 2 EKF 아키텍처 (robot_localization, 2D, 50 Hz) — 데모 설정\n ";
+  node [fontname="Malgun Gothic", fontsize=13]; edge [fontname="Malgun Gothic", fontsize=11, color="#555555"];
+
+  subgraph cluster_teensy { label="Teensy 4.1 (micro-ROS)"; style="rounded,filled"; fillcolor="#fbe9e7"; color="#e57373"; fontsize=14;
+    pot  [label="가변저항 조향각\n(pin 18)", shape=box, style="rounded,filled", fillcolor=white];
+    enc  [label="구동 엔코더\n(Hall, drive_ticks)", shape=box, style="rounded,filled", fillcolor=white];
+    imu  [label="BNO085 IMU\n(Wire1)", shape=box, style="rounded,filled", fillcolor=white];
+  }
+  subgraph cluster_rc { label="ros2_control (노트북)"; style="rounded,filled"; fillcolor="#fff3e0"; color="#ffb74d"; fontsize=14;
+    hw  [label="mitt_hardware (하드웨어 플러그인)", shape=ellipse, style=filled, fillcolor="#ffe0b2"];
+    ack [label="ackermann_steering_controller\nv = 바퀴 속도,  ω = v·tan φ / L", shape=ellipse, style=filled, fillcolor="#ffe0b2"];
+    hw -> ack [label=" joint 상태 (프로세스 안)", style=dashed, color="#cc0000", fontcolor="#cc0000"];
+  }
+  pot -> hw [label=" /mitt/dbw/status\n ~208 Hz"]; enc -> hw;
+
+  scan [label="RPLIDAR A1\n/scan ~12 Hz", shape=box, style="rounded,filled", fillcolor=white];
+  ekf [shape=plain, label=<
+   <table border="1" cellborder="1" cellspacing="0" cellpadding="6" bgcolor="#e8f5e9" color="#43a047">
+    <tr><td colspan="3" bgcolor="#a5d6a7"><b>ekf_filter_node</b>  (world_frame = odom)</td></tr>
+    <tr><td><b>입력</b></td><td><b>융합하는 값</b></td><td><b>측정 공분산</b></td></tr>
+    <tr><td>odom0 바퀴</td><td>vx, vy, <font color="#1565c0">vyaw (보조)</font></td><td>v 0.05, vyaw 0.1</td></tr>
+    <tr><td>imu0 IMU</td><td><font color="#1565c0"><b>vyaw (자이로)</b></font></td><td>2.5e-5</td></tr>
+    <tr><td>imu0 IMU</td><td><font color="#c62828"><s>yaw (절대)</s>  끔</font></td><td>재초기화 때 영점이 바뀜</td></tr>
+   </table>>];
+  ack -> ekf [label=" /ackermann_steering_controller/odometry\n 100 Hz (바퀴 오도메트리)"];
+  imu -> ekf [label=" /imu/data ~110 Hz\n 자이로 angular_velocity.z"];
+
+  subgraph cluster_use { label="사용하는 쪽"; style="rounded,filled"; fillcolor="#e3f2fd"; color="#64b5f6"; fontsize=14;
+    slam [label="slam_toolbox (지도 작성)\n또는 AMCL (저장 지도)\nTF map → odom", shape=ellipse, style=filled, fillcolor="#bbdefb"];
+    nav  [label="Nav2\n(Smac Hybrid + RPP)", shape=ellipse, style=filled, fillcolor="#bbdefb"];
+    slam -> nav [label=" 지도 위 위치"];
+  }
+  ekf -> slam [label=" /odometry/filtered 50 Hz\n TF odom → base_link"]; ekf -> nav;
+  scan -> slam;
+  {rank=same; pot; enc; imu}
+  {rank=same; slam; nav}
+  {rank=same; scan; ekf}
+}

@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" font-family="'Noto Sans KR','Malgun Gothic','Apple SD Gothic Neo',sans-serif">
+<rect width="1920" height="1080" fill="#ffffff"/>
+<text x="60" y="78" font-size="42" font-weight="bold" fill="#0f172a">Teensy → 신호 MUX → 모터 드라이버</text>
+<path d="M1100 64 L1140 64" fill="none" stroke="#2563eb" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1152" y="71" font-size="19" fill="#334155" font-weight="normal" text-anchor="start">조향</text>
+<path d="M1290 64 L1330 64" fill="none" stroke="#7c3aed" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1342" y="71" font-size="19" fill="#334155" font-weight="normal" text-anchor="start">구동</text>
+<path d="M1480 64 L1520 64" fill="none" stroke="#059669" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1532" y="71" font-size="19" fill="#334155" font-weight="normal" text-anchor="start">선택(SEL)</text>
+<path d="M1670 64 L1710 64" fill="none" stroke="#ea580c" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1722" y="71" font-size="19" fill="#334155" font-weight="normal" text-anchor="start">모터 전류</text>
+<rect x="70" y="200" width="360" height="330" rx="14" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2.5"/>
+<text x="90" y="238" font-size="26" fill="#0f172a" font-weight="bold" text-anchor="start">Teensy 4.1</text>
+<rect x="70" y="620" width="360" height="400" rx="14" fill="#ecfdf5" stroke="#047857" stroke-width="2.5"/>
+<text x="90" y="658" font-size="26" fill="#0f172a" font-weight="bold" text-anchor="start">수신기 FS-iA6B</text>
+<text x="410" y="338" font-size="24" fill="#2563eb" font-weight="bold" text-anchor="end">핀 2</text>
+<text x="410" y="448" font-size="24" fill="#7c3aed" font-weight="bold" text-anchor="end">핀 3</text>
+<text x="410" y="728" font-size="24" fill="#2563eb" font-weight="bold" text-anchor="end">CH1</text>
+<text x="410" y="838" font-size="24" fill="#7c3aed" font-weight="bold" text-anchor="end">CH2</text>
+<text x="410" y="948" font-size="24" fill="#059669" font-weight="bold" text-anchor="end">CH5 · SwA</text>
+<rect x="720" y="200" width="420" height="820" rx="14" fill="#f5f3ff" stroke="#6d28d9" stroke-width="2.5"/>
+<text x="740" y="238" font-size="26" fill="#0f172a" font-weight="bold" text-anchor="start">신호 MUX</text>
+<text x="742" y="338" font-size="24" fill="#2563eb" font-weight="bold" text-anchor="start">M1</text>
+<text x="742" y="448" font-size="24" fill="#7c3aed" font-weight="bold" text-anchor="start">M2</text>
+<text x="742" y="728" font-size="24" fill="#2563eb" font-weight="bold" text-anchor="start">S1</text>
+<text x="742" y="838" font-size="24" fill="#7c3aed" font-weight="bold" text-anchor="start">S2</text>
+<text x="742" y="948" font-size="24" fill="#059669" font-weight="bold" text-anchor="start">SEL</text>
+<path d="M430 330 L720 330" fill="none" stroke="#ffffff" stroke-width="14" stroke-linejoin="round"/>
+<path d="M430 330 L720 330" fill="none" stroke="#2563eb" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="718.0,330.0 701.0,340.2 701.0,319.8" fill="#2563eb"/>
+<circle cx="430" cy="330" r="8" fill="#2563eb"/>
+<path d="M430 440 L720 440" fill="none" stroke="#ffffff" stroke-width="14" stroke-linejoin="round"/>
+<path d="M430 440 L720 440" fill="none" stroke="#7c3aed" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="718.0,440.0 701.0,450.2 701.0,429.8" fill="#7c3aed"/>
+<circle cx="430" cy="440" r="8" fill="#7c3aed"/>
+<path d="M430 720 L720 720" fill="none" stroke="#ffffff" stroke-width="14" stroke-linejoin="round"/>
+<path d="M430 720 L720 720" fill="none" stroke="#2563eb" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="718.0,720.0 701.0,730.2 701.0,709.8" fill="#2563eb"/>
+<circle cx="430" cy="720" r="8" fill="#2563eb"/>
+<path d="M430 830 L720 830" fill="none" stroke="#ffffff" stroke-width="14" stroke-linejoin="round"/>
+<path d="M430 830 L720 830" fill="none" stroke="#7c3aed" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="718.0,830.0 701.0,840.2 701.0,819.8" fill="#7c3aed"/>
+<circle cx="430" cy="830" r="8" fill="#7c3aed"/>
+<path d="M430 940 L720 940" fill="none" stroke="#ffffff" stroke-width="14" stroke-linejoin="round"/>
+<path d="M430 940 L720 940" fill="none" stroke="#059669" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="718.0,940.0 701.0,950.2 701.0,929.8" fill="#059669"/>
+<circle cx="430" cy="940" r="8" fill="#059669"/>
+<circle cx="960" cy="538" r="8" fill="#ffffff" stroke="#2563eb" stroke-width="3.5"/>
+<circle cx="960" cy="582" r="8" fill="#ffffff" stroke="#2563eb" stroke-width="3.5"/>
+<text x="942" y="545" font-size="20" fill="#2563eb" font-weight="bold" text-anchor="end">M1</text>
+<text x="942" y="589" font-size="20" fill="#2563eb" font-weight="bold" text-anchor="end">S1</text>
+<path d="M1040 560 L968 539" fill="none" stroke="#2563eb" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1040 560 L968 581" fill="none" stroke="#2563eb" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6"/>
+<path d="M1040 560 L1140 560" fill="none" stroke="#2563eb" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1040" cy="560" r="8" fill="#2563eb"/>
+<circle cx="960" cy="638" r="8" fill="#ffffff" stroke="#7c3aed" stroke-width="3.5"/>
+<circle cx="960" cy="682" r="8" fill="#ffffff" stroke="#7c3aed" stroke-width="3.5"/>
+<text x="942" y="645" font-size="20" fill="#7c3aed" font-weight="bold" text-anchor="end">M2</text>
+<text x="942" y="689" font-size="20" fill="#7c3aed" font-weight="bold" text-anchor="end">S2</text>
+<path d="M1040 660 L968 639" fill="none" stroke="#7c3aed" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1040 660 L968 681" fill="none" stroke="#7c3aed" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6"/>
+<path d="M1040 660 L1140 660" fill="none" stroke="#7c3aed" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1040" cy="660" r="8" fill="#7c3aed"/>
+<rect x="890" y="760" width="226" height="96" rx="12" fill="#ffffff" stroke="#059669" stroke-width="2"/>
+<text x="1003" y="798" font-size="21" fill="#059669" font-weight="bold" text-anchor="middle">LOW → Teensy</text>
+<text x="1003" y="834" font-size="21" fill="#059669" font-weight="bold" text-anchor="middle">HIGH → 송신기</text>
+<rect x="1340" y="380" width="280" height="400" rx="14" fill="#fff7ed" stroke="#c2410c" stroke-width="2.5"/>
+<text x="1360" y="418" font-size="26" fill="#0f172a" font-weight="bold" text-anchor="start">MDDS30</text>
+<text x="1360" y="446" font-size="18" fill="#475569" font-weight="normal" text-anchor="start">모터 드라이버</text>
+<path d="M1140 560 L1340 560" fill="none" stroke="#ffffff" stroke-width="14" stroke-linejoin="round"/>
+<path d="M1140 560 L1340 560" fill="none" stroke="#2563eb" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="1338.0,560.0 1321.0,570.2 1321.0,549.8" fill="#2563eb"/>
+<text x="1362" y="568" font-size="24" fill="#2563eb" font-weight="bold" text-anchor="start">RC1</text>
+<path d="M1140 660 L1340 660" fill="none" stroke="#ffffff" stroke-width="14" stroke-linejoin="round"/>
+<path d="M1140 660 L1340 660" fill="none" stroke="#7c3aed" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="1338.0,660.0 1321.0,670.2 1321.0,649.8" fill="#7c3aed"/>
+<text x="1362" y="668" font-size="24" fill="#7c3aed" font-weight="bold" text-anchor="start">RC2</text>
+<rect x="1340" y="200" width="280" height="110" rx="14" fill="#fef2f2" stroke="#dc2626" stroke-width="2.5"/>
+<text x="1480.0" y="264.0" font-size="24" fill="#dc2626" font-weight="bold" text-anchor="middle">12 V 배터리</text>
+<path d="M1430 310 L1430 380" fill="none" stroke="#ffffff" stroke-width="14" stroke-linejoin="round"/>
+<path d="M1430 310 L1430 380" fill="none" stroke="#dc2626" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1530 310 L1530 380" fill="none" stroke="#ffffff" stroke-width="14" stroke-linejoin="round"/>
+<path d="M1530 310 L1530 380" fill="none" stroke="#64748b" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M1620 520 L1720 520" fill="none" stroke="#ffffff" stroke-width="17" stroke-linejoin="round"/>
+<path d="M1620 520 L1720 520" fill="none" stroke="#ea580c" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1602" y="528" font-size="19" fill="#c2410c" font-weight="bold" text-anchor="end">MLA · MLB</text>
+<rect x="1720" y="462" width="170" height="116" rx="58" fill="#fff7ed" stroke="#ea580c" stroke-width="3"/>
+<text x="1805" y="529" font-size="23" fill="#c2410c" font-weight="bold" text-anchor="middle">조향 모터</text>
+<path d="M1620 690 L1720 690" fill="none" stroke="#ffffff" stroke-width="17" stroke-linejoin="round"/>
+<path d="M1620 690 L1720 690" fill="none" stroke="#ea580c" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1602" y="698" font-size="19" fill="#c2410c" font-weight="bold" text-anchor="end">MRA · MRB</text>
+<rect x="1720" y="632" width="170" height="116" rx="58" fill="#fff7ed" stroke="#ea580c" stroke-width="3"/>
+<text x="1805" y="699" font-size="23" fill="#c2410c" font-weight="bold" text-anchor="middle">구동 모터</text>
+</svg>

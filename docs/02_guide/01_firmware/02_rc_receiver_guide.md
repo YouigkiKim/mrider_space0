@@ -118,8 +118,12 @@ CH1 1500 CH2 1499 CH3 1009 CH4 1499 CH5 1727 CH6 2000 | 132.0 fr/s bad 0 | steer
 
 - **CH5·CH6이 중간값(예: 1727)이면** 스위치가 아니라 다이얼(VrA·VrB)에 연결된 기본 설정이다. MUX SEL은 2단 스위치여야 하므로
   송신기 메뉴 **Functions setup → Aux. channels**에서 스위치로 바꾼다(조향 설계 D1).
-- **송신기를 꺼 본다:** `NO FRAMES`가 뜨면 펌웨어가 끊김 시간으로 RC 상실을 잡을 수 있다. 값이 계속 오면 failsafe 값을 보내는 것이므로
-  송신기의 모드 채널 failsafe를 KILL로 설정한다(조향 설계 D2).
+- **송신기를 꺼 본다:** `NO FRAMES for … ms`가 뜨면 펌웨어가 끊김 시간(100 ms)으로 RC 상실을 잡을 수 있다.
+  failsafe를 설정하지 않은 수신기는 2026-11-23 벤치에서 이렇게 됐다.
+  - 값이 계속 오면 수신기 failsafe가 켜져 있는 것이다. failsafe를 끄고 다시 확인한다.
+  - **모드 채널(CH6) failsafe를 KILL로 정하지 않는다.** 그러면 RC 상실이 KILL과 구별되지 않고, 송신기를 다시 켤 때
+    KILL→MANUAL 변화가 생겨 저절로 arm될 수 있다. 스케치 주석의 "transmitter's failsafe for CH6 MUST be set to KILL"도 따르지 않는다.
+  - 어떤 설정을 쓸지는 [통합 펌웨어 설계](../../01_development/01_firmware/04_integrated_firmware_design.md) 4.2절(D2)을 따른다.
 
 ## 8. 막혔을 때
 

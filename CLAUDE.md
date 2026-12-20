@@ -20,7 +20,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - 교수님 업데이트는 **pull만** 받는다: `git switch main && git pull upstream main && git push origin main`.
   - 기능 브랜치는 `git push origin <브랜치>`로 올린다.
     충돌은 그 부분만 정리하고, push한 `main`은 다시 쓰지 않는다(`rebase`, `push --force` 금지).
-  - push와 PR 생성은 사용자가 직접 한다(이 환경에는 GitHub 인증과 `gh`가 없다).
+  - 기능 브랜치 push와 PR 생성은 사용자가 요청하면 Claude가 한다(`gh` 인증, 2026-12-20). 요청 없이는 하지 않는다.
+    `main` push, `upstream` 동기화, PR 머지는 사용자가 직접 한다.
   - `main`에 push하면 교수님 저장소에서 따라온 GitHub Actions(문서 배포 등)가 팀 저장소에서 돌아 실패 메일이 갈 수 있다.
 - **설계·절차의 원본:** `docs/design/`(ADR, `dbw.md`, `safety.md`, `calibration.md`, `software.md`),
   `docs/build/`(단계별 절차, 특히 `04-firmware.md` 핀 표·Stage 0–2), `docs/course/`(수업·merge 일정).
@@ -114,16 +115,11 @@ pio run -e i2c_scan -t upload && pio device monitor
 ```
 docs/
 ├── 01_development/      개발 기록 — 무엇을, 왜 이렇게 만들었나
-│   ├── 01_firmware/
-│   ├── 02_power_wire/
-│   └── 03_relay_board/
 ├── 02_guide/            가이드 — 개념과 사용법, 어떻게 하나
-│   ├── 01_firmware/
-│   ├── 02_power_wire/
-│   └── 03_relay_board/
 └── 03_validation/       검증 — 확인 방법과 결과
-    ├── 01_firmware/
-    └── 03_relay_board/
+    (세 폴더 아래에 같은 번호의 주제 폴더를 필요한 만큼 둔다)
+    01_firmware/  02_power_wire/  03_relay_board/  04_simulation/
+    05_sensors/   06_ros_stack/   07_hw_architecture/
 ```
 
 | 폴더 | 읽는 사람 | 넣을 내용 | 넣지 않을 내용 |
@@ -132,23 +128,16 @@ docs/
 | `02_guide/` | 처음 배우는 사람 | 개념("왜"), 단계별 방법("어떻게": 명령, 기대 출력, 막혔을 때), 그림, 명령어 설명 | 실험 기록, 측정 결과 |
 | `03_validation/` | 검토자, merge 데모 | **간단한 검증 방법**, 통과 기준, 결과 기록표(측정값, 날짜, 펌웨어 커밋 해시) | 긴 설명(가이드로 링크) |
 
-- **주제 폴더:** `01_firmware`는 Teensy 펌웨어, bench 스케치, micro-ROS, 신호 기판(벤치를 옮긴 Teensy 소켓 기판)을 다룬다. `02_power_wire`는 전원 레일, 하네스, E-stop·릴레이, 신호 배선을 다룬다. `03_relay_board`는 릴레이 MUX 코일 구동 기판(GA6, 전원 박스)을 다룬다.
-- 새 주제가 생기면 다음 번호(`03_…`)로 세 폴더에 필요한 만큼 만든다. 빈 폴더에는 `.gitkeep`을 둔다.
-- 현재 문서
-  - `01_development/01_firmware/01_firmware_development.md` — 펌웨어 구조와 개발 기록
-  - `01_development/01_firmware/02_steering_design.md` — 조향 펌웨어 설계 (1차 RC 조향 → 2차 컴퓨터 조향), 결정 대기 항목
-  - `01_development/01_firmware/03_signal_board_design.md` — 신호 기판(Teensy 소켓 만능기판) 설계, 원본과 다른 점
-  - `01_development/03_relay_board/01_relay_board_design.md` — 릴레이 구동 기판 설계, 원칙의 이유, 원본과 다른 점
-  - `02_guide/01_firmware/01_teensy_guide.md` — Teensy 개념과 단계별 bring-up 방법
-  - `02_guide/01_firmware/02_rc_receiver_guide.md` — RC 수신기(FS-iA6B) 핀 구조, 연결, 바인딩, `ibus_monitor`
-  - `02_guide/01_firmware/03_signal_board_guide.md` — 신호 기판 납땜 순서 (배치도는 원본 생성기 데이터로 생성)
-  - `02_guide/01_firmware/04_setup_guide.md` — 새 PC 개발 환경 설정: WSL2·usbipd, PlatformIO·udev, ROS 2·micro-ROS agent, Docker·micro-ROS 라이브러리, 설치 확인
-  - `02_guide/02_power_wire/01_system_wiring_guide.md` — 전체 배선 연결도: 두 기판·MDDS30의 단자·헤더와 기판 밖 선이 핀마다 어디로 가는지, 잇지 않는 핀, 배선 순서
-  - `02_guide/03_relay_board/01_relay_board_guide.md` — 릴레이 구동 기판 회로도·배치도, 단계별 납땜과 검사, 신호 기판 연결
-  - `03_validation/01_firmware/test_bench.md` — Stage 0 테스트 벤치 검증 방법과 결과
-  - `03_validation/01_firmware/02_steering_bench.md` — 조향 단계 벤치 검증 방법과 결과 (i-BUS 대기 전압, 수신)
-  - `03_validation/01_firmware/03_signal_board.md` — 신호 기판 단락·도통·전압 검사와 결과
-  - `03_validation/03_relay_board/01_relay_board.md` — 릴레이 구동 기판 단계별 검사, 코일 구동·E-stop 감지 확인과 결과
+- **주제 폴더:**
+  - `01_firmware`: Teensy 펌웨어, bench 스케치, micro-ROS, 신호 기판(벤치를 옮긴 Teensy 소켓 기판), 펌웨어 벤치 도구
+  - `02_power_wire`: 전원 레일, 하네스, E-stop·릴레이, 신호 배선
+  - `03_relay_board`: 릴레이 MUX 코일 구동 기판(GA6, 전원 박스)
+  - `04_simulation`: 디지털 트윈과 sim-vs-real 비교(시뮬레이션 팀)
+  - `05_sensors`: 라이다·카메라 bring-up
+  - `06_ros_stack`: 노트북 ROS 실차 스택(`mitt_hardware`, 실차 launch, 노트북 보정 파일)
+  - `07_hw_architecture`: 01–03을 합친 통합 회로(블록 구성, 전원·명령·모터 전류 흐름, 권한 순서, 구현 상태)
+- 새 주제가 생기면 다음 번호로 세 폴더에 필요한 만큼 만든다. 빈 폴더에는 `.gitkeep`을 둔다.
+- 문서 목록은 여기서 관리하지 않는다. 폴더를 보면 된다.
 
 ### 작성 규칙
 

@@ -1,0 +1,25 @@
+{
+ "imu_gap_s": 12.1,
+ "imu_gap_start_s": 151.1,
+ "imu_abs_yaw_jump_deg": 158.7,
+ "live_ekf_max_step_deg": -123.4,
+ "live_ekf_max_step_at_s": 163.2,
+ "live_ekf_change_pm1s_deg": -128.2,
+ "replay_max_step_deg_wheel": 178.6,
+ "replay_max_step_deg_imu": 122.5,
+ "replay_max_step_deg_gyro": 0.3,
+ "live_vs_replay_imu_max_step_diff_deg": 0.9,
+ "pot_turn_left_deg_gyro_vs_pot": [
+  52.9,
+  21.8
+ ],
+ "pot_turn_right_deg_gyro_vs_pot": [
+  -226.7,
+  -233.1
+ ],
+ "pot_rate_gain_left": 0.41,
+ "pot_rate_gain_right": 1.03,
+ "wheel_only_yaw_end_deg": -247.1,
+ "gyro_ekf_yaw_end_deg": -203.9,
+ "bag_duration_s": 254.9
+}

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""tune.py -- PC side of firmware/bench/src/tune_bench.cpp (vehicle 2, wheels off the floor).
+"""tune.py -- PC side of firmware/bench/src/tune_bench.cpp (vehicle 2, wheels up or on the floor).
 
 Sends commands to the Teensy, logs the 50 Hz telemetry, prints results and information lines.
 
     pio run -e tune_bench -t upload            (firmware/bench; stop the micro-ROS agent first)
-    python3 firmware/bench/tools/tune.py                  # type commands at the prompt
-    python3 firmware/bench/tools/tune.py --fifo           # also take lines from OUT/cmd.fifo
-    python3 firmware/bench/tools/tune.py --script s.txt   # send a file; "sleep S" waits S seconds
+    python3 docs/01_development/01_firmware/09_tunning/tools/tune.py                  # type commands at the prompt
+    python3 docs/01_development/01_firmware/09_tunning/tools/tune.py --fifo           # also take lines from OUT/cmd.fifo
+    python3 docs/01_development/01_firmware/09_tunning/tools/tune.py --script s.txt   # send a file; "sleep S" waits S seconds
 
 Writes OUT/telemetry.csv (host time + the T fields) and OUT/events.txt (every other line, with
 host time). OUT defaults to ./tune_<date>_<time>. Analyse with tune_report.py OUT/telemetry.csv.

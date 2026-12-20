@@ -570,8 +570,11 @@ UBEC 5 V를 `VIN`에 넣어야 Teensy가 켜진다. "USB만 꽂았더니 Teensy�
   | `f` | PWM 주기 변경 (중립일 때만) |
   | `H` (대문자) | hang 테스트 |
 
-  `2`를 누르면 1초 뒤 `raw moved +N counts = +X deg`와 함께 결론이 찍힌다. `+effort -> +angle : kSteerEffortSign = +1`
-  이면 그대로, `-1`이라고 나오면 `firmware/mitt_dbw/include/mitt_config.h`의 `kSteerEffortSign`을 `-1.0f`로 바꾼다.
+  `2`를 누르면 1초 뒤 `raw moved +N counts = +X deg`와 함께 결론이 찍힌다. `+effort -> +angle`로 시작하는 줄이면 배선이 맞다.
+  `+effort -> -angle`이면 **펌웨어를 고치지 말고 배선을 고친다.** 벤치에서는 MDDS30 Left 출력(MLA·MLB)에 물린 조향 모터 선 두 가닥을 바꿔 끼운다.
+  원본이 펌웨어로 부호를 뒤집는 것을 막는다(`03-electrical.md` §3.4 WARNING "It is recoverable by flipping a sign in firmware. **Do not.** … Fix the wire.").
+  릴레이 MUX를 단 차량에서는 [통합 펌웨어 설계](../../01_development/01_firmware/04_integrated_firmware_design.md) 6절의 방법을 따른다.
+  스케치가 함께 찍는 `kSteerEffortSign = …`은 이전 설계의 문구다. 통합 펌웨어에는 이 상수가 없다(같은 설계 14절에서 스케치 문구를 고친다).
   `barely moved`가 나오면 effort가 너무 작거나 전원이 없는 것이니 `3`으로 다시 해 본다.
   이 스케치 안의 `kSteerDegPerCount`가 ⑥에서 정한 값과 같아야 부호 판단이 맞다(스케치 46번째 줄).
 
@@ -584,7 +587,7 @@ UBEC 5 V를 `VIN`에 넣어야 Teensy가 켜진다. "USB만 꽂았더니 Teensy�
 **100 ms 안에 서야** 한다(`SW6 = 0`). 계속 돌면 DIP 스위치를 다시 확인한다. 다시 쓰려면 스케치를 다시 올린다.
 
 **④ 위치 루프 튜닝 — `mitt_dbw`.**
-- **준비:** ①에서 정한 부호, ⑥에서 정한 k가 `mitt_config.h`에 들어간 상태로 `mitt_dbw`를 빌드·업로드하고 agent를 켠다.
+- **준비:** ①에서 배선 방향을 맞추고, ⑥에서 정한 k가 `mitt_config.h`에 들어간 상태로 `mitt_dbw`를 빌드·업로드하고 agent를 켠다.
 - **명령 보내기 — rqt_publisher.** 새 터미널에서 (source 두 줄 후) `ros2 run rqt_publisher rqt_publisher`.
   창에서 Topic에 `/mitt/dbw/command`, Type에 `mitt_msgs/msg/DbwCommand`, Freq에 `50`을 넣고 `+`로 추가한 뒤
   왼쪽 체크박스를 켜면 50 Hz로 계속 보낸다. 목표 각도는 `steering_angle`의 Expression 칸을 고쳐 바꾼다

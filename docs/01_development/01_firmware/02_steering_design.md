@@ -4,6 +4,9 @@
 문서에 없어서 팀이 정해야 하는 것은 무엇인지를 정리한다.
 
 - **상태:** 설계 (구현 전). 결정이 필요한 항목은 5장에 따로 모았다.
+  [통합 펌웨어 설계](04_integrated_firmware_design.md)(2026-12-16)가 이 문서의 인터페이스(4.5절)와 D1·D4·D5·D6을 대신한다. 둘이 다르면 통합 설계를 따른다.
+- **2호차 조향 센서 (2026-12-20):** 2호차는 AS5600을 쓸 수 없어(2026-12-19) 조향각을 **핀 18 가변저항**으로 읽는다.
+  이 문서의 AS5600 서술은 원본 설계대로 둔다. 2호차의 배선·보정·결정 이유는 브랜치 `firmware/steer-pot`의 조향 가변저항 개발 기록(`docs/01_development/01_firmware/07_steer_pot_development.md`)에 있다.
 - **대상 독자:** Track E 팀원, 조향 기능 구현·튜닝을 맡을 사람
 - **전제:** Stage 0 센싱 펌웨어(`firmware/sensing`) 위에 쌓는다. 구조는 `01_firmware_development.md` 5장을 본다.
 - **원본 문서:** `docs/design/dbw.md` §3·§10·§12, `docs/design/safety.md` §1·§2·§6, `docs/build/04-firmware.md` §4.4·§4.5,
@@ -134,7 +137,10 @@ Stage 0 구조를 그대로 두고, 판단 코드와 입출력을 더한다.
 
 - **프레임:** i-BUS는 약 7.7 ms마다 32바이트 프레임(14채널, 각 1000~2000 µs)을 보낸다. 체크섬이 맞는 프레임만 쓴다.
 - **RC 정상 판단:** 새 프레임이 100 ms 넘게 안 오면 끊김으로 본다 `[POLICY]`. 사용하는 채널 값이 900~2100 µs를 벗어나도 비정상으로 본다.
-- **송신기 failsafe:** FS-iA6B는 송신기가 꺼져도 **failsafe 값으로 프레임을 계속 보낼 수 있다.** 이 경우 프레임 끊김만으로는 RC 상실을 알 수 없으므로, **송신기에서 모드 채널의 failsafe를 KILL로 설정**한다(**[D2]**, `ibus_monitor`로 확인).
+- **송신기 failsafe:** FS-iA6B는 failsafe를 켜면 송신기가 꺼져도 **failsafe 값으로 프레임을 계속 보낼 수 있다.** 그러면 프레임 끊김만으로는 RC 상실을 알 수 없다(**[D2]**).
+  - 2026-11-23 벤치에서 failsafe를 설정하지 않은 수신기는 송신기를 끄면 프레임을 멈췄다.
+  - 처음 제안한 "모드 채널 failsafe = KILL"은 쓰지 않는다(2026-12-16). RC 상실이 KILL과 구별되지 않고, 송신기를 다시 켤 때 KILL→MANUAL 변화로 저절로 arm될 수 있다.
+  - 지금 기준은 [통합 펌웨어 설계](04_integrated_firmware_design.md) 4.2절이다: failsafe 끔을 기본으로 하고, 설정별 결과를 재서(MS5) 고른다.
 - **조향 스틱(CH1):** 1500 µs를 중앙으로 ±500 µs를 −1~+1로 바꾸고, 중앙 5%는 데드밴드로 0 처리한다 `[POLICY]`.
   - 결과에 `kRcSteerSign · 22.5°`를 곱해 목표각으로 쓴다. 스틱을 오른쪽으로 밀면 어느 쪽 각도가 되는지는 `[MEASURE]`이며, 왼쪽이 +다(`calibration.md` §1).
 - **모드 스위치:** 3단 스위치 KILL / MANUAL / AUTO (**[D1]**)
@@ -169,9 +175,11 @@ Stage 0 구조를 그대로 두고, 판단 코드와 입출력을 더한다.
   - 출력이 이미 한계에 붙어 있으면 더 쌓지 않는다.
   - 누적값은 ±0.2 effort로 제한한다(P12, `[TUNE]`).
 - **출력:** `effort = clamp(P + I + D, ±effort_max)`
-- **펄스:** `1500 + kSteerEffortSign · effort · 500 µs`
+- **펄스:** `1500 + effort · 500 µs`
   - effort 0이면 정확히 1500 µs다.
-  - 부호(`kSteerEffortSign`)는 P11 확인 결과로 정한다 `[MEASURE]`.
+  - 부호 상수는 두지 않는다. +effort에 각도가 줄면 펌웨어가 아니라 배선을 고친다
+    (`03-electrical.md` §3.4 WARNING "It is recoverable by flipping a sign in firmware. **Do not.** … Fix the wire.",
+    [통합 펌웨어 설계](04_integrated_firmware_design.md) 6절). 이전 판의 `kSteerEffortSign`은 없앴다.
 - **PWM 주기:** 50 Hz로 시작한다 `[MEASURE]`. 측정 후 고정한다(P3). 핀 2·3은 같은 타이머라 함께 바뀐다.
 - **게인:** ROS 2 파라미터 `kp` `ki` `kd` `effort_max`로 실행 중 바꾼다(P5).
   - 음수, NaN, `effort_max`가 0 이하이거나 1 초과면 거부한다.
@@ -195,8 +203,8 @@ Stage 0 구조를 그대로 두고, 판단 코드와 입출력을 더한다.
 | `/mitt/dbw/status` | Teensy → 노트북, **200 Hz** | `mode`(0·1·2), `steering_setpoint`, `steering_angle`, `faults`(1·2·4·8·16) | A8, C5 |
 | 파라미터 `kp` `ki` `kd` `effort_max` | 양방향 | 실행 중 게인 변경 | P5 |
 | `/mitt/dbw/zero_steering` | 노트북 → Teensy | 영점 저장. **ESTOP이고 중앙 복귀 중이 아닐 때만** | Stage 0 + P9 |
-| `/mitt/dbw/debug` | Teensy → 노트북 | effort, P·I·D 항, 각속도, raw, 펄스 폭, RC 채널 값 | **[D4]** |
-| `/mitt/dbw/hang_test` (hang 빌드만) | 노트북 → Teensy | 받으면 루프 안에서 멈춤 | P10, **[D6]** |
+| `/mitt/dbw/debug` (없앰) | Teensy → 노트북 | 공식 토픽이 아니라 쓰지 않는다. 진단은 읽기 전용 파라미터(통합 설계 9.3절, P0) | **[D4]** |
+| `/mitt/dbw/hang_test` (없앰) → 파라미터 `hang_test` (hang 빌드만) | 노트북 → Teensy | 참으로 바꾸면 루프 안에서 멈춤. 새 토픽을 만들지 않는다(통합 설계 9.3절, X13) | P10, **[D6]** |
 
 ### 4.6 micro-ROS 자원과 타이밍
 
@@ -206,7 +214,8 @@ Stage 0 구조를 그대로 두고, 판단 코드와 입출력을 더한다.
 
 ### 4.7 hang 테스트 빌드
 
-- `pio run -e mitt_dbw_hangtest`로 만든다. `/mitt/dbw/hang_test`를 받으면 제어 루프 안에서 멈춘다.
+- `pio run -e mitt_dbw_hangtest`로 만든다. 처음에는 `/mitt/dbw/hang_test` 토픽을 받으면 멈추게 했으나, 통합 설계에서는 새 토픽 없이
+  시험 빌드 파라미터 `hang_test`를 참으로 바꾸면 제어 루프 안에서 멈춘다(통합 설계 9.3절, 빌드 옵션 `MITT_HANG_TEST`).
 - **기대 동작:** 워치독 리셋(250 ms) → 펄스가 끊김 → MDDS30 신호 끊김 정지(100 ms). 따라서 **약 350 ms 안에 모터가 멈춰야** 한다.
 
 ---
@@ -215,12 +224,12 @@ Stage 0 구조를 그대로 두고, 판단 코드와 입출력을 더한다.
 
 | ID | 항목 | 문제 | 선택지 | 추천 | 상태 |
 |---|---|---|---|---|---|
-| **D1** | **모드 스위치 채널과 arm 동작** | 문서는 "RC arm"과 "RC mode switch"를 요구하지만 **채널과 동작은 정하지 않았다.** MUX SEL이 CH5 또는 CH6이니 남은 하나를 써야 한다 | (a) 3단 스위치(SwC) 하나에 KILL/MANUAL/AUTO, KILL→MANUAL로 올릴 때 arm (b) arm과 모드를 2단 스위치 두 개로 나눔 | (a) — FS-i6 기본 6채널 안에서 해결된다. 스틱 중앙 조건을 붙여 갑자기 꺾이는 것을 막는다 | 결정 대기 (송신기는 (a)로 임시 설정: CH6 = SwC, 2026-11-23) |
-| **D2** | 송신기 failsafe | FS-iA6B는 송신기가 꺼져도 failsafe 값으로 프레임을 계속 보낼 수 있다 | 모드 채널 failsafe = KILL로 송신기 설정 | 설정하고 `ibus_monitor`로 확인 | 결정 대기 |
+| **D1** | **모드 스위치 채널과 arm 동작** | 문서는 "RC arm"과 "RC mode switch"를 요구하지만 **채널과 동작은 정하지 않았다.** MUX SEL이 CH5 또는 CH6이니 남은 하나를 써야 한다 | (a) 3단 스위치(SwC) 하나에 KILL/MANUAL/AUTO, KILL→MANUAL로 올릴 때 arm (b) arm과 모드를 2단 스위치 두 개로 나눔 | (a) — FS-i6 기본 6채널 안에서 해결된다. 스틱 중앙 조건을 붙여 갑자기 꺾이는 것을 막는다 | **결정 (a)** (2026-12-16): SwC 3단(CH6), KILL→MANUAL로 넘길 때 arm, 기준값은 bench `ibus_monitor`와 같다. [통합 설계](04_integrated_firmware_design.md) 4.2절 |
+| **D2** | 송신기 failsafe | FS-iA6B는 failsafe를 켜면 송신기가 꺼져도 failsafe 값으로 프레임을 계속 보낼 수 있다 | (a) failsafe 끔, i-BUS 끊김으로 RC 상실 감지 (b) 설정별 측정(통합 설계 MS5)으로 고름. 처음 제안한 "모드 채널 failsafe = KILL"은 재연결 때 저절로 arm될 수 있어 뺐다 | (a) — [통합 설계](04_integrated_firmware_design.md) 4.2절 | 결정 대기 (통합 설계 D2로 옮김, 2026-12-16) |
 | **D3** | 수치 기준값 | RC 끊김 100 ms, 데드밴드 5%, override 기준(스틱 30%), stall(0.25·2°/s·2°·0.5 s·0.15), 중앙 복귀(1°·150 ms·1.5 s), 한계 여유 0.5°, effort 시작값 0.6 | — | `[POLICY]`/`[TUNE]`로 두고 측정해 확정, 기록 | 결정 대기 |
-| **D4** | debug 토픽 | 튜닝에는 effort·P·I·D가 필요하다. 그런데 문서는 진단을 "파라미터·서비스로, **별도 채널 없이**" 하라고 한다(`dbw.md` §10.1) | (a) 튜닝 동안 유지하고 이후 빌드 옵션으로 끔 (b) 빼고 status만으로 튜닝 (c) `DbwStatus`에 필드 추가 | (a) — 인터페이스 계약은 건드리지 않고 이유를 기록 | 결정 대기 |
-| **D5** | Layer B 선택 시 처리 | MUX가 수신기를 드라이버에 직접 연결하면 Teensy 펄스는 모터에 닿지 않는다. 이때 Teensy가 계속 루프를 돌리면 적분이 쌓이고, Layer A로 돌아오는 순간 튈 수 있다 | (a) ESTOP으로 가고 재허가 필요 (b) 루프만 멈추고 상태 유지 | (a) — 돌아올 때 의도적으로 허가하게. 상태를 알리는 고장 비트는 `DbwStatus.msg`에 없음 → 메시지에 추가할지 함께 결정 | 결정 대기 |
-| **D6** | hang 신호 경로 | 문서는 "시리얼 명령으로"라고 하지만 시리얼은 micro-ROS가 쓴다 | ROS 토픽 | 토픽 (루프 안에서 멈추는 동작은 문서와 같다) | 결정 대기 |
+| **D4** | debug 토픽 | 튜닝에는 effort·P·I·D가 필요하다. 그런데 문서는 진단을 "파라미터·서비스로, **별도 채널 없이**" 하라고 한다(`dbw.md` §10.1) | (a) 튜닝 동안 유지하고 이후 빌드 옵션으로 끔 (b) 빼고 status만으로 튜닝 (c) `DbwStatus`에 필드 추가 | (a) — 인터페이스 계약은 건드리지 않고 이유를 기록 | **결정 (b)에 가깝게** (2026-12-16): 공식 토픽이 아닌 debug 토픽은 쓰지 않는다(프로젝트 규칙). 진단은 읽기 전용 파라미터로 보이는 안(P0)을 통합 설계 9.3절에 두었다 |
+| **D5** | Layer B 선택 시 처리 | MUX가 수신기를 드라이버에 직접 연결하면 Teensy 펄스는 모터에 닿지 않는다. 이때 Teensy가 계속 루프를 돌리면 적분이 쌓이고, Layer A로 돌아오는 순간 튈 수 있다 | (a) ESTOP으로 가고 재허가 필요 (b) 루프만 멈추고 상태 유지 | (a) — 돌아올 때 의도적으로 허가하게. 상태를 알리는 고장 비트는 `DbwStatus.msg`에 없음 → 메시지에 추가할지 함께 결정 | **결정 (a)** (2026-12-14): ESTOP으로 가고 Layer B를 끈 뒤 재허가. 메시지는 바꾸지 않는다(프로젝트 규칙). 통합 설계 5.2절, 12절 X22 |
+| **D6** | hang 신호 경로 | 문서는 "시리얼 명령으로"라고 하지만 시리얼은 micro-ROS가 쓴다 | ROS 토픽 | 토픽 (루프 안에서 멈추는 동작은 문서와 같다) | **바꿈** (2026-12-16): 토픽 대신 시험 빌드 파라미터 `hang_test`(새 토픽 금지). 통합 설계 9.3절, 12절 X13 |
 | **D7** | E-stop 감지 없이 진행 | 문서의 ESTOP 탈출 조건은 "E-stop 해제 + RC arm"인데, 감지 회로는 전원 팀 작업이다 | (a) 이 단계는 RC arm만, E-stop 감지는 `firmware/estop`에서 추가 (b) 감지 회로가 올 때까지 대기 | (a) — 하드웨어 E-stop은 펌웨어와 관계없이 동작한다. 감지는 재출발 방지용(`safety.md` §1) | 결정 대기 |
 
 - 결정되면 이 표의 상태를 바꾸고, 결정 이유를 `01_firmware_development.md` 개발 과정에 기록한다.
@@ -280,13 +289,13 @@ Stage 0 구조를 그대로 두고, 판단 코드와 입출력을 더한다.
 
 ### 7.1 1차 목표 — RC 조향
 
-1. **출력 부호(P11):** `pwm_effort_check`로 +effort를 줬을 때 각도가 커지는지 확인하고 `kSteerEffortSign`을 정한다.
+1. **출력 부호(P11):** `pwm_effort_check`로 +effort를 줬을 때 각도가 커지는지 확인한다. 반대면 펌웨어 부호를 바꾸지 않고 배선을 고친다(통합 설계 6절).
 2. **PWM 주기·신호 끊김(P3·P13):** 50 → 100 → 200 → 300 Hz를 시험한다. 펄스를 멈추면 100 ms 안에 정지하는지 확인한다.
 3. **수신기 확인(A1~A3, D2):** `ibus_monitor`로 아래를 확인한다.
    - 프레임이 초당 약 130개 들어오는지
    - 체크섬 오류가 없는지
    - 채널 배치가 맞는지
-   - 송신기를 끄면 `NO FRAMES`가 뜨는지, 또는 failsafe로 모드 채널이 KILL이 되는지
+   - 송신기를 끄면 `NO FRAMES`가 뜨는지 (failsafe 설정별로 재는 방법은 통합 설계 MS5)
 4. **PC 테스트:** i-BUS 해석, 상태 전이, 안전 규칙. 규칙을 지운 변형 코드가 테스트에 잡히는지도 본다.
 5. **기본 튜닝(P12):** P부터 시작해 스틱으로 조향할 때 진동 없이 따라가는 수준까지 맞춘다.
 6. **RC 동작 확인**
