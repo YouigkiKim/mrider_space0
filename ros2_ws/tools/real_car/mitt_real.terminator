@@ -1,6 +1,7 @@
 # Terminator layout for mitt_real.sh. Do not start it directly: `mitt_real.sh up` replaces
 # @MITT_REAL_SH@ with the script's absolute path and @MITT_ENV@ with "MAP=<map.yaml> " (or nothing), writes the result to
 # $XDG_RUNTIME_DIR/mitt_real_terminator.conf and runs `terminator -g <that file> -l mitt_real`.
+# Pane 8 runs role bag; MITT_BAG=0 (default of mitt_real.sh demo and mitt_demo.sh) makes it status, MITT_BAG=auto autobag.
 # To keep it, copy that rendered file's [layouts] section into ~/.config/terminator/config.
 #
 #   | 1 agent  | 4 map    | 9 overlay|

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # MRider laptop stack for a real vehicle: SLAM + Nav2 + the F710, one role per terminal.
 #
-#   ros2_ws/tools/real_car/mitt_real.sh demo        # demo: everything, AMCL on the demo map
+#   ros2_ws/tools/real_car/mitt_demo.sh             # demo: everything, AMCL on the demo map, no bag
+#   ros2_ws/tools/real_car/mitt_real.sh demo        # the same
 #   ros2_ws/tools/real_car/mitt_real.sh up [map.yaml]   # everything in one terminator window:
 #                                                   #   with a map AMCL on it, without one live SLAM
 #   ros2_ws/tools/real_car/mitt_real.sh <role>      # one role in this terminal
@@ -20,6 +21,7 @@
 #   limits  Nav2 and teleop speed limits (ros2 param set)                  waits for controller_server
 #   rviz    rviz2 with mitt_bringup/rviz/mitt_real_monitor.rviz
 #   bag     ros2 bag record after Enter (Ctrl-C ends it)
+#   autobag ros2 bag record while /mitt/dbw/status is AUTONOMOUS, by itself (autobag.py)
 #   overlay RViz text overlays /overlay/state and /overlay/map (mitt_overlay.py); also prints
 #           mode and fault changes and link gaps, like status
 #   status  /mitt/dbw/status mode and faults (status_watch.py)
@@ -45,8 +47,14 @@
 #   MITT_EKF_YAW=gyro            EKF yaw source: gyro = IMU yaw rate + wheel rate backup (ekf_gyro_yaw.yaml),
 #                                imu = IMU absolute yaw only (ekf_imu_yaw.yaml), wheel = ekf_indoor.yaml alone
 #   BAG_DIR=$HOME/mitt_bags      where role bag writes
+#   MITT_BAG=1                   up, pane 8: 1 = bag (Enter starts), auto = autobag (opt-in), 0 = status
+#                                (demo and mitt_demo.sh default to 0: no bag)
+#   AUTOBAG_HOLD_S=10            autobag stops this long after AUTONOMOUS was last seen
 #   MAP_DIR=<repo>/maps          where role savemap writes (savemap <name>)
 #   MAP=                         absolute path of the map .yaml for roles loc, map and overlay
+#   INIT_POSE="0 0 0"            loc: x y yaw (m, m, rad) sent once to AMCL when it is active, so map->odom
+#                                exists and RViz (Fixed Frame map) draws the map at once. It is only a start:
+#                                set the real pose with 2D Pose Estimate. INIT_POSE=none skips it.
 #   DEMO_MAP=<repo>/maps/demo_20261220.yaml   the map role demo uses
 set -euo pipefail
 
@@ -106,7 +114,7 @@ wait_topic() {  # $1 = topic, $2 = what to tell the user while waiting, $3.. = Q
   shift 2
   local qos=("$@")
   [ ${#qos[@]} = 0 ] && qos=(--qos-reliability best_effort)
-  until timeout 3 ros2 topic echo --once "${qos[@]}" "${topic}" >/dev/null 2>&1; do
+  until timeout -k 2 3 ros2 topic echo --once "${qos[@]}" "${topic}" >/dev/null 2>&1; do
     n=$((n + 1))
     if [ $((n % 5)) = 1 ]; then say "waiting for ${topic} (${why})"; fi
   done
@@ -118,7 +126,7 @@ pkg_file() { echo "$(ros2 pkg prefix "$1")/share/$1/$2"; }
 role="${1:-}"
 case "${role}" in
   demo)
-    exec "${SELF}" up "${DEMO_MAP}"
+    MITT_BAG="${MITT_BAG:-0}" exec "${SELF}" up "${DEMO_MAP}"
     ;;
   up)
     command -v terminator >/dev/null || { echo "terminator is not installed (sudo apt install terminator)" >&2; exit 1; }
@@ -133,7 +141,13 @@ case "${role}" in
       say "no map given: live SLAM (save it with: mitt_real.sh savemap <name>)"
     fi
     conf="${XDG_RUNTIME_DIR:-/tmp}"; conf="${conf%/}/mitt_real_terminator.conf"
-    sed -e "s|@MITT_REAL_SH@|${SELF}|g" -e "s|@MITT_ENV@|${env_prefix}|g" "${HERE}/mitt_real.terminator" > "${conf}"
+    case "${MITT_BAG:-1}" in
+      0) pane8=status; say "pane 8: status (MITT_BAG=0), no bag" ;;
+      auto) pane8=autobag; say "pane 8: autobag, a bag per AUTONOMOUS run in ${BAG_DIR}" ;;
+      *) pane8=bag ;;
+    esac
+    sed -e "s|@MITT_REAL_SH@ bag;|@MITT_REAL_SH@ ${pane8};|" -e "s|@MITT_REAL_SH@|${SELF}|g" \
+      -e "s|@MITT_ENV@|${env_prefix}|g" "${HERE}/mitt_real.terminator" > "${conf}"
     "${SELF}" clean || true
     say "terminator layout ${conf}"
     run terminator -g "${conf}" -l mitt_real
@@ -195,6 +209,14 @@ case "${role}" in
     [ -n "${MAP:-}" ] && [ -f "${MAP}" ] || { echo "set MAP to the absolute path of a map .yaml" >&2; exit 2; }
     wait_topic /odometry/filtered "role ekf"
     say "map ${MAP}. AMCL waits for a 2D Pose Estimate in RViz."
+    pose="${INIT_POSE:-0 0 0}"
+    if [ "${pose}" != none ] && [ "${MITT_DRY_RUN:-0}" != 1 ]; then
+      # Without an initial pose AMCL publishes no map->odom, the map frame does not exist and RViz
+      # (Fixed Frame map) draws nothing, so there was no map to click on (2026-12-20 20:20).
+      # shellcheck disable=SC2086
+      ( until timeout -k 2 5 ros2 lifecycle get /amcl 2>/dev/null | grep -q '^active'; do sleep 2; done
+        say "$(python3 -u "${HERE}/send_initial_pose.py" ${pose} 2>&1 | tail -1)" ) &
+    fi
     run ros2 launch mitt_navigation localization.launch.py map:="${MAP}" ekf:=false use_sim_time:=false
     ;;
   map)
@@ -249,6 +271,11 @@ case "${role}" in
     run ros2 bag record -o "${name}" /scan /tf /tf_static /imu/data /odometry/filtered \
       /ackermann_steering_controller/odometry /ackermann_steering_controller/reference_unstamped \
       /mitt/dbw/status /mitt/dbw/command /joy /cmd_vel_joy /cmd_vel /joint_states /plan /goal_pose
+    ;;
+  autobag)
+    title "8 autobag"; ros_env
+    export BAG_DIR
+    run python3 -u "${HERE}/autobag.py"
     ;;
   overlay)
     title "9 overlay"; ros_env
