@@ -59,3 +59,42 @@ python3 docs/03_validation/04_simulation/images/plot_slam_rehearsal.py \
 - 벽 일치의 최대 6.5 cm는 대부분 격자 때문이다. 5 cm 칸의 중심은 벽 표면에서 최대 반 칸 대각선(3.5 cm)만큼 떨어져 있다.
 - **트윈 결과일 뿐이다.** 트윈 LiDAR는 잡음(표준편차 1 cm)만 있고 유리나 반사가 없으며, 바닥은 미끄러지지
   않는다. 오도메트리도 실차보다 좋다. 실차에서 같은 명령으로 다시 재야 수용 기준이 닫힌다.
+
+### 조립된 그대로의 차량 2 (2026-12-20)
+
+조립이 끝난 차의 실측값으로 트윈을 바꾸고 다시 쟀다. 바뀐 것은 LiDAR 위치다. 마스트(뒤축에서 0.24 m)가 아니라
+앞축 근처 **x 0.57 m, 높이 0.415 m, 0° 빛이 뒤를 향함**(`vehicle2.yaml`의 `lidar_*`)이다. 차체 0.90 × 0.51 m.
+
+```bash
+source ros2_ws/setup_env.sh
+D=docs/03_validation/04_simulation/data/2026-12-20_asbuilt_slam
+ros2 run mitt_bench slam_rehearsal --out $D --vehicle 2 \
+  --slam-params ros2_ws/tools/real_car/slam_near_range.yaml --video ~/Videos/asbuilt_slam_loop_course_2x.mp4
+```
+
+- 커밋: `febb44e` (브랜치 `sim/asbuilt-twin`, `ros/real-car` 위). 데이터: `data/2026-12-20_asbuilt_slam/`
+- `--slam-params`: 실차 시연 스크립트와 같은 `min_laser_range 0.6`. 아래 "발견" 1 참고.
+- 영상: `~/Videos/asbuilt_slam_loop_course_2x.mp4` (저장소에는 올리지 않는다)
+
+![조립된 그대로의 SLAM 리허설](images/asbuilt_slam_rehearsal.png)
+
+| 항목 | 12-07 (마스트) | 12-20 (조립된 그대로) | 판정 |
+|---|---|---|---|
+| 루프 | 43.4 m 완주 | 43.4 m 완주 | 통과 |
+| 벽 일치 (10 cm 이내) | 100% (3,141칸) | **91.8%** (4,168칸), 중앙값 3.5 cm, 최대 14.1 cm | **미달** (95% 기준) |
+| Nav2 로드 | 통과 | 통과 | 통과 |
+| SLAM 위치 오차 | 중앙값 1.4 cm, 최대 3.6 cm | 중앙값 10.1 cm, 최대 24.3 cm, 끝 14.1 cm | 참고 |
+
+**발견**
+
+1. **트윈 LiDAR도 자기 차체를 본다.** 차량 뒤쪽 대각선(±118–132°)에서 0.15–0.23 m. 기본 SLAM 설정으로 돌리면
+   이 점이 주행 경로를 따라 가짜 벽이 되어 벽까지 최대 113.5 cm(벽 칸 4,565개)가 나왔다. 0.6 m 안쪽을 버리면
+   최대 14.1–19.7 cm로 줄었다. 실차는 같은 이유(LiDAR 뒤 0.45 m의 노트북)로 이미 0.6 m를 쓴다.
+   그래서 `slam.launch.py`에 추가 설정 파일 인자(`slam_params`)를 넣어 트윈도 같은 설정을 쓰게 했다.
+2. **0.6 m 설정으로도 위치 오차가 주행 중 약 10–24 cm까지 쌓인다.** 처음부터 밀린 것이 아니다(시작 0 cm).
+   12-07과 다른 것은 LiDAR 위치뿐이다. 원인 후보: LiDAR가 뒤축에서 0.57 m 앞이라 회전할 때 옆으로 빨리 움직여
+   한 스캔(0.1 s) 안의 움직임이 커진다. **시험으로 가르지는 않았다.** 마스트 위치에 같은 방향으로 두고 다시 재면 가를 수 있다.
+3. Nav2는 이 지도로도 목표 5개를 모두 도착했다(`06_nav2_rehearsal.md` 같은 날짜 절).
+
+- 커밋 전 시험 두 번(기본 설정 88.4%, 0.6 m 88.3%)은 임시 폴더에 저장해 커밋이 남지 않아 기록에서 뺐다.
+  같은 경향이다.
