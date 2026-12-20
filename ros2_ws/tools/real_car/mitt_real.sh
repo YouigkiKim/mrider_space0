@@ -11,7 +11,9 @@
 #           waits for /mitt/dbw/status: mitt_hardware gives up after 10 s without it
 #   ekf     robot_localization, yaw from the IMU only (ekf_imu_yaw.yaml)   waits for /joint_states
 #   slam    slam_toolbox, new map, near points cut (slam_near_range.yaml)  waits for /odometry/filtered
-#   nav2    nav2.launch.py on the live SLAM map                            waits for /map
+#   nav2    nav2.launch.py on the live SLAM map, or on loc's saved map     waits for /map
+#   savemap map_saver_cli: the live SLAM map to MAP_DIR/<name>.pgm/.yaml   needs role slam
+#   loc     map_server + AMCL on MAP (instead of slam)                     waits for /odometry/filtered
 #   limits  Nav2 and teleop speed limits (ros2 param set)                  waits for controller_server
 #   rviz    rviz2 with mitt_bringup/rviz/mitt_real_monitor.rviz
 #   bag     ros2 bag record after Enter (Ctrl-C ends it)
@@ -20,7 +22,7 @@
 #
 # Why this order (vehicle 2, 2026-12-20):
 #   - the firmware only creates its micro-ROS session in ESTOP-NEUTRAL (SwC KILL), and gives each
-#     entity 20 ms. With the default SHM transport the agent took 36-113 ms per participant and the
+#     entity 20 ms (50 ms since firmware 5475088). With the default SHM transport the agent took 36-113 ms per participant and the
 #     firmware retried 80+ times; with the UDP-only profile it connected on the 2nd try.
 #   - Nav2 starting was enough to drop a connected session once (agent too slow for 3 pings), so the
 #     agent and the firmware link come first, Nav2 last, and nothing is restarted in between.
@@ -37,6 +39,8 @@
 #   NAV_V=0.25                   Nav2 speed cap: the drive effort ceiling 0.25 tops out ~0.3 m/s
 #   MITT_EKF_IMU_YAW=1           0 = ekf_indoor.yaml alone (wheel yaw rate back in)
 #   BAG_DIR=$HOME/mitt_bags      where role bag writes
+#   MAP_DIR=<repo>/maps          where role savemap writes (savemap <name>)
+#   MAP=                         absolute path of the map .yaml for role loc
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -55,6 +59,7 @@ TELEOP_W="${TELEOP_W:-0.2}"
 NAV_V="${NAV_V:-0.25}"
 MITT_EKF_IMU_YAW="${MITT_EKF_IMU_YAW:-1}"
 BAG_DIR="${BAG_DIR:-${HOME}/mitt_bags}"
+MAP_DIR="${MAP_DIR:-${REPO}/maps}"
 
 title() { printf '\033]0;%s\007' "$1"; }
 say() { echo "[mitt_real $(date +%H:%M:%S)] $*"; }
@@ -148,9 +153,23 @@ case "${role}" in
       --params-file "$(pkg_file mitt_navigation config/slam_toolbox.yaml)" \
       --params-file "${HERE}/slam_near_range.yaml"
     ;;
+  savemap)
+    ros_env
+    name="${2:-map_$(date +%Y%m%d_%H%M%S)}"
+    mkdir -p "${MAP_DIR}"
+    say "saving /map to ${MAP_DIR}/${name}.pgm/.yaml"
+    run ros2 run nav2_map_server map_saver_cli -f "${MAP_DIR}/${name}" --ros-args -p use_sim_time:=false
+    ;;
+  loc)
+    title "4 loc"; ros_env
+    [ -n "${MAP:-}" ] && [ -f "${MAP}" ] || { echo "set MAP to the absolute path of a map .yaml" >&2; exit 2; }
+    wait_topic /odometry/filtered "role ekf"
+    say "map ${MAP}. AMCL waits for a 2D Pose Estimate in RViz."
+    run ros2 launch mitt_navigation localization.launch.py map:="${MAP}" ekf:=false use_sim_time:=false
+    ;;
   nav2)
     title "5 nav2"; ros_env
-    wait_topic /map "role slam"
+    wait_topic /map "role slam or loc"
     run ros2 launch mitt_navigation nav2.launch.py vehicle:="${MITT_VEHICLE}" use_sim_time:=false
     ;;
   limits)
