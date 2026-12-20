@@ -8,7 +8,7 @@
 | | |
 |---|---|
 | Team | Team 2 |
-| Members and tracks | SeokJaeKim — Simulation & Validation (S) · [TODO: 나머지 팀원 — 트랙] |
+| Members and tracks | SeokJaeKim — Simulation & Validation (S) · Leem1nwon — Electrical & Firmware (E) · [TODO: 나머지 팀원 — 트랙] |
 | Fork | https://github.com/YouigkiKim/mrider_space0 |
 | Fork commit this report describes | [TODO: 제출 직전 `main` 커밋] |
 | Firmware commit on the vehicle | [TODO: Teensy에 올라간 펌웨어 커밋] |
@@ -28,7 +28,7 @@
 
 | Track | 처음 목표 (만들 것) | 관련 관문 | 바뀐 것 |
 |---|---|---|---|
-| **Electrical & Firmware (E)** | Teensy 4.1 DBW 펌웨어(`firmware/`) · `DbwCommand`/`DbwStatus`를 micro-ROS로 실제 주고받기 · failsafe matrix를 바퀴를 띄운 채 시연 · Teensy에서 IMU `/imu/data` ≥ 100 Hz · [build step 4](../../build/04-firmware.md) 검증 | `/mitt/dbw/status` ≥ 50 Hz · 30분 USB 끊김 0 · RC override 두 층(Layer A·B) 시연 | 순정 ECU 손상으로 STOCK 복귀 경로를 잃음 (§4.3). [TODO(E)] |
+| **Electrical & Firmware (E)** | Teensy 4.1 DBW 펌웨어(`firmware/`) · `DbwCommand`/`DbwStatus`를 micro-ROS로 실제 주고받기 · failsafe matrix를 바퀴를 띄운 채 시연 · Teensy에서 IMU `/imu/data` ≥ 100 Hz · [build step 4](../../build/04-firmware.md) 검증 | `/mitt/dbw/status` ≥ 50 Hz · 30분 USB 끊김 0 · RC override 두 층(Layer A·B) 시연 | 순정 ECU 손상으로 STOCK 복귀 경로를 잃음 (§4.3). **조향각 센서를 AS5600(자석)에서 가변저항으로 바꿈** (§4.2). 원본 ADR이 정해 둔 대안이다(`dbw.md` §6). [TODO(E)] |
 | **Chassis & Measurement (C)** | 차체 분해, 조향 기어모터 마운트, 조향각 센서, 구동 엔코더, 장비판, 센서 마스트 · **실측한 `vehicle2.yaml`** · 검증 V1–V3 · [build step 2](../../build/02-mechanical.md) 검증 · 보정 상수 기록 | 다른 트랙이 쓰는 실측값(트윈 대 실차 10%의 입력) | `vehicle2.yaml` 실측 완료(휠베이스, 윤거, 바퀴 반지름, 최소 회전반경, 조향 한계). [TODO(C)] |
 | **Simulation & Validation (S)** | 실제 시험 장소에 맞춘 파라메트릭 월드 · 관문 측정 도구 `mitt_bench` · 린터가 아닌 기능·launch 테스트 · CI에서 ROS 빌드와 테스트 · 실차와 트윈 10% 이내 | `colcon build && colcon test`(린터 아닌 테스트) · 트윈 대 실차 10% · 같은 launch | 시험 장소를 미리 알 수 없어 루프 코스를 파라메트릭으로 만듦. 실차 쪽 `mitt_hardware`가 없어 같은 도구로 실차를 재는 절반은 하지 못함 |
 | **Software & Autonomy (W)** | **`mitt_hardware`** (실차 `ros2_control` 플러그인) · `DbwStatus`로 오도메트리 노드(자전거 모델) · 인식 패키지 · RViz 설정 · 실측 기하로 Nav2 재조정 | 같은 launch(플러그인만 다름) · 조이스틱→바퀴 지연 ≤ 100 ms p95 · 오도메트리(20 m 직선 ≤ 2%, 8자 ≤ 5°) · SLAM(≥ 30 m 루프, 벽 10 cm) | `mitt_hardware`는 2026-12-19 현재 fork에 없음. [TODO(W)] |
@@ -45,6 +45,21 @@
 
 - **순정 ECU가 없다.** 충전 중 손상되어 떼어 냈고 교체품을 구하지 못했다. 릴레이 MUX의 STOCK 쪽(`87a`)이
   아무 데도 연결되지 않는다. 영향은 §4.3.
+- **조향각 센서가 AS5600이 아니라 가변저항이다.** AS5600이 실차에서 값을 내지 않아 원본이 정해 둔 대안으로 바꿨다(§4.2).
+  핀 18(원래 AS5600 SDA)을 아날로그 입력으로 쓴다 `[POLICY]`. AS5600 경로는 지우지 않았고 `kSteerSensor` 한 줄로 되돌린다.
+
+**Leem1nwon이 만든 것:**
+
+| 만든 것 | 위치 | 커밋 | 설계 문서와 다른 점 |
+|---|---|---|---|
+| E-stop 감지·릴레이 게이트 벤치 스케치 `estop_relay_check` | `firmware/bench/src/estop_relay_check.cpp` | `4ac7652` (11/28) | 감지 핀 20은 `INPUT_PULLDOWN`이다. 선이 끊기면 "멈춤"으로 읽힌다. 게이트 핀 21은 `setup()` 첫 줄에서 LOW(STOCK)로 둔다. 시험 중에는 PWM 2·3이 1500 µs로 고정이다 |
+| 릴레이 기판 검증 1–7단계 기록 | [01_relay_board.md](../../03_validation/03_relay_board/01_relay_board.md) | `bdc1677` (11/28) | 튐 기준을 "전환 1번, 튐 0"에서 "20 ms 안에 끝남, 누른 채·뗀 채 전환 0"으로 바꿨다 `[POLICY]`. 기계식 접점은 늘 튀어서 원래 기준은 정상 버튼도 지킬 수 없었다 |
+| PWM 신호 경로 그림 (Teensy → 신호 MUX → MDDS30 → 모터, 두 채널) | `docs/02_guide/01_firmware/images/gen_pwm_signal_path.py`, `pwm_signal_path.svg`, Teensy 가이드 §3.2 | `401944b` (11/29) | 원본에는 조향 채널 그림만 있었다. 생성 스크립트를 다시 돌리면 SVG가 바이트 단위로 같게 나온다 |
+| 조향 가변저항 장착·배선과 벤치 스케치 `pot_check` | `firmware/bench/src/pot_check.cpp` (브랜치 `firmware/steer-pot`), 신호 기판 R2 절단 | `9f42e42` (12/19) | AS5600 케이블을 그대로 쓴다: VCC → STRP 3.3 V, GND → STRP GND, OUT(와이퍼) → STRS SDA → 핀 18. `Wire`를 시작하지 않아 핀 18이 와이퍼와 맞붙지 않는다 |
+
+가변저항을 본 펌웨어(`mitt_dbw`)에 넣은 것은 YouigkiKim이다(`77f87e6`, `bffc9c4`, `8e76e33`, 브랜치 `firmware/steer-pot`).
+32회 읽기와 가운데 16개 평균(`core/input/pot_sample`), 호스트 테스트 `test_steer_pot.cpp`(12개 시험, 50개 검사)가 들어갔다.
+판단 코드(`AngleCheck`, `ZeroGate`, `StatusBuilder`)는 고치지 않았다. 가변저항 raw도 AS5600과 같은 0..4095 범위라서다.
 
 ### Chassis & Measurement
 
@@ -77,7 +92,7 @@ SeokJaeKim이 만들었다. 팀 PR #2, #4, #5, #6, #7, #8, #9 (모두 `main`에 
 | Gate | Target | Measured | Trials | Procedure and conditions | Raw data |
 |---|---|---|---|---|---|
 | `colcon build && colcon test` | clean, non-linter tests | build 통과. **린터가 아닌 테스트: `mitt_bench` 59/59 통과.** **Clean은 아님:** 전체 184개 중 린터 57개 실패(`mitt_bringup` flake8 16·pep257 8, `mitt_description` pep257 28, `mitt_navigation` flake8 4·pep257 1)와 그 묶음 결과 5개. 모두 교수님 원본 파일 4개의 스타일 검사이고 동작과 무관하다(→ 아래 실패 분석 "린터 57개 실패") | 2026-12-19 `34d19be`에서 1회. CI는 PR마다 | `colcon build && colcon test && colcon test-result --all` (Humble). CI는 `functional tests (mitt_bench)` 단계 | `ros2_ws/build/*/test_results/`, CI 로그 (PR #2–#9). [TODO: 제출 커밋이 `34d19be`와 다르면 다시 실행] |
-| `/mitt/dbw/status` rate | ≥ 50 Hz | [TODO(E)] | | | |
+| `/mitt/dbw/status` rate | ≥ 50 Hz | **208.2 Hz** (가변저항 펌웨어). [TODO(E): 최종 펌웨어로 다시 재면 갱신] | 1회 | 실차, `ros2 topic hz /mitt/dbw/status`, 2026-12-19, `bffc9c4` | `docs/03_validation/01_firmware/04_steer_pot.md` §3.1 #3 (브랜치 `firmware/steer-pot`) |
 | USB session dropouts | 0 over ≥ 30 min | [TODO(E)] | | | |
 | Joystick to wheel latency | ≤ 100 ms p95 | [TODO(E/W)] | | | |
 | Same launch, sim and hardware | plugin only | **트윈 쪽만 통과**: 화면 없이 21 s에 뜸, 컨트롤러 2개 active, 필요한 토픽 모두 있음. 실차 쪽 미측정: `mitt_hardware` 없음. 가짜 실차 기록으로 비교 도구는 시험함(차이 11개가 모두 허용된 4종류로 분류) | 트윈 1회 | `twin_launch_check` → `launch_inventory check`, 커밋 `0ce7fa6` | [03_twin_launch_check.md](../../03_validation/04_simulation/03_twin_launch_check.md) |
@@ -93,6 +108,14 @@ Nav2 목표 (관문 아님, 시연 3단계 리허설, 트윈): 저장한 지도�
 센서 (관문 아님, 트윈 대 실차): 실차 LiDAR `/scan` 11.1–11.4 Hz, `range_max` 16 m, 720점 / 트윈 10 Hz, 12 m, 720점.
 실차 카메라 10.0–14.5 Hz / 트윈 30 Hz. 2026-12-11, `3c41bae`,
 [01_lidar_camera_bringup.md](../../03_validation/05_sensors/01_lidar_camera_bringup.md).
+
+E 트랙 벤치·실차 검증 (관문 아님, bring-up 전제):
+
+| 항목 | 기준 | 측정 | 횟수 | 절차와 조건 | 원자료 |
+|---|---|---|---|---|---|
+| 릴레이 기판 + E-stop 감지 | 검증 문서 1–7단계 | 1–4, 6, 7단계 통과. 5단계 생략(7단계에서 Teensy로 대신 확인). 감지 2.7 V(< 3.3 V). E-stop을 누르면 첫 LOW와 같은 ms에 STOCK으로 떨어짐. 감지 선을 뽑으면 LOW. 튐: 누를 때 9번, 뗄 때 11번, 모두 1 ms 안. 릴레이 10번 전환 동안 감지 변화 0. **미확인:** 전원 직후 STOCK, 코일 전류 | 1회 | `estop_relay_check` `4ac7652`, 바퀴 들고, 2026-11-28 | [01_relay_board.md](../../03_validation/03_relay_board/01_relay_board.md) |
+| 조향 가변저항 읽기 | 정지 잡음 ≤ 4 counts, 끝에서 끝까지 끊김 없음 `[POLICY]` | 전 범위 0..4093, 정지 잡음 2–4 counts, R2 절단 뒤 고른 단계 | 1회 | `pot_check` `9f42e42`, 2호차, 2026-12-19 | 커밋 `9f42e42` 메시지 |
+| 조향각 (가변저항, 본 펌웨어, 재보정 후) | 직진 0 ± 0.5°, 양끝 예상 ± 0.5°, `FAULT_ENCODER` 0 `[POLICY]` | 직진 0.00°, 왼쪽 끝 +15.60°(예상 +15.89°), 오른쪽 끝 −20.09°(예상 −20.09°). 79초 16,521개 메시지에서 `FAULT_ENCODER` 0, 한 틱 최대 0.66°. 21분 255,808개 메시지에서 1° 넘는 튐 0. **미확인:** 각도계로 잰 바퀴 실제 각도(±1°) | 스윕 1회 + 21분 기록 | `8e76e33` 상수(빌드 `2161fa7`), 영점 `c0` = 3503, E-stop 누른 채 손 스윕, 2026-12-20 | `docs/03_validation/01_firmware/04_steer_pot.md` §3.2 (브랜치 `firmware/steer-pot`) |
 
 Merge ladder, as it happened:
 
@@ -116,13 +139,43 @@ Merge ladder, as it happened:
 - **Outcome:** **고치지 못함.** 남은 영향은 §4.3.
 - **교훈:** 연결 경로가 정해진 전원 선은 꽂기 전에 문서의 배선표와 대조한다. 한 번의 잘못 연결로 복구할 수 없는 부품이 망가진다.
 
-### 4.2 [TODO: 다른 실차 실패 — E/C/W]
+### 4.2 조향각 센서 AS5600이 값을 내지 않음 → 가변저항으로 교체
 
-- **Observed:**
-- **Subsystem:**
+- **Observed:** 2026-12-19 19:20, E-stop을 누른 채 영점 서비스(`/mitt/dbw/zero_steering`)를 부르자
+  `rejected: no AS5600 reading (I2C or magnet)`이 돌아왔다. 영점을 저장할 수 없어 `angle_ok`가 늘 false였다.
+  `angle_ok`는 arm 조건이라 릴레이 게이트(핀 21)가 HIGH가 되지 않았고, 게이트 뒤는 아무것도 시험할 수 없었다.
+- **Subsystem:** 조향각 센싱(킹핀 장착 + I²C). 펌웨어 판단 코드가 아니다.
+  같은 판단 코드가 센서만 바꾼 뒤 고치지 않고 통과했다.
 - **Evidence:**
+  - 거부 문구가 I²C 또는 자석을 가리켰다. 둘 중 무엇인지는 기록이 없다.
+  - **2호차 AS5600은 장착 검증 기록이 없다.** 자석 간격을 보는 `as5600_check`의 결과 칸(`GAP OK`, AGC 40–90)이
+    [test_bench.md](../../03_validation/01_firmware/test_bench.md) 결과 기록과 [03_signal_board.md](../../03_validation/01_firmware/03_signal_board.md) 5행에서 모두 비어 있다(`AGC = `, `거리 = mm`).
+    트윈 대 실차 비교의 조향 속도도 "Merge 1 이후 AS5600으로 측정 예정"에서 멈춰 있다([01_sim_vs_real.md](../../03_validation/04_simulation/01_sim_vs_real.md)).
+    센서 검증을 건너뛴 채 통합 단계로 넘어가, 문제가 통합 당일 처음 드러났다.
 - **Change:**
-- **Outcome:**
+  1. 원본이 정해 둔 대안(`dbw.md` §6 "single-turn conductive-plastic potentiometer", `calibration.md` §1)으로 바꿨다.
+     가변저항 모듈을 오른쪽 앞 킹핀에 임시로 달고, AS5600 케이블을 그대로 썼다(와이퍼 → 핀 18). (Leem1nwon)
+  2. 신호 기판 R2(SDA 4.7 kΩ 풀업)를 잘랐다. 남겨 두면 와이퍼를 3.3 V 쪽으로 끌어 곡선이 휜다(10 kΩ 가변저항 가운데에서 2048 대신 약 2750).
+  3. 벤치 스케치 `pot_check`(`9f42e42`, 같은 날 22:13)로 배선과 읽기를 확인했다: 전 범위 0..4093, 정지 잡음 2–4 counts. (Leem1nwon)
+  4. 본 펌웨어에 넣었다(`bffc9c4`). 각도 센서가 검증될 때까지는 센서 없이 arm하게 했다(`77f87e6`, `kSteerSensorUsed = false`).
+     effort 상한이 0인 stage 3에서만 안전하다. (YouigkiKim)
+
+  ![가변저항 근접: 회전 센서 모듈을 3D 프린트 브래킷에 고정하고, 커플러로 킹핀 윗끝에 물림](images/vehicle2_steer_pot_closeup.jpg)
+
+  ![오른쪽 앞 킹핀과 가변저항 마운트 전체 (차량을 들어 올린 상태)](images/vehicle2_steer_pot_kingpin.jpg)
+
+  *2호차 오른쪽 앞 킹핀의 가변저항 (2026-12-20). 선 3가닥(VCC·GND·OUT)은 AS5600 케이블을 그대로 쓴다. 마운트는 임시다.*
+- **Outcome:** 같은 날 센서를 바꿨다. 첫 보정은 좌우 `k` 차이 20.2%로 실패했고, 12/20 재보정(`8e76e33`) 뒤
+  좌우 차이 2.6%, 직진 0.00°, 양끝이 예상과 0.3° 이내, `FAULT_ENCODER` 0이 됐다(§3 E 트랙 표). **남은 것:**
+  - 각도계로 바퀴 실제 각도 확인(±1°)
+  - 와이퍼 선을 뽑았을 때 `FAULT_ENCODER`가 뜨는지 확인
+  - 12/19의 E-stop 해제 직후 튐 재확인(약 9초 `FAULT_ENCODER`, 한 틱 +4.1°)
+  - 12/20 펌웨어가 `pot_check`보다 약 50 counts 크게 읽은 원인
+  - `kSteerSensorUsed`를 `true`로 되돌리기
+- **교훈:**
+  - 센서는 통합 전에 벤치 검증 결과를 문서 칸에 채운다. 빈 칸은 "검증 안 됨"이다.
+  - 원본 ADR에 대안이 있었고 센서 선택을 빌드 스위치로 남겨서, 하루 안에 바꾸고도 원래 경로를 잃지 않았다.
+  - 보정 도구가 좌우 `k` 차이를 경고하면 그 자리에서 다시 잰다. 넘겼다가 하루 뒤 재보정했다.
 
 ### 4.3 순정 ECU 없이: 매뉴얼 대비 구현하지 못하는 것
 
@@ -161,7 +214,21 @@ Merge ladder, as it happened:
 - **Outcome:** 목표 도달 **0/5 → 5/5** (다시 띄움 1번). **근본 원인은 고치지 못함.**
   실차 시연에서도 2D Pose Estimate 전에 `ros2 lifecycle get /amcl`이 `active`인지 확인해야 한다.
 
+### 4.5 [TODO: 다른 실차 실패 — C/W]
+
+- **Observed:**
+- **Subsystem:**
+- **Evidence:**
+- **Change:**
+- **Outcome:**
+
 ### Failures we did not fix
+
+**릴레이 기판: 전원 직후 STOCK과 코일 전류 미확인 (E)**
+
+- 12 V를 넣을 때 릴레이가 붙지 않았는지(STOCK) 기록하지 않았고, 코일 전류를 재는 5단계는 생략했다
+  ([01_relay_board.md](../../03_validation/03_relay_board/01_relay_board.md) 결과 기록).
+  게이트 핀은 `setup()` 첫 줄에서 LOW로 두지만, Teensy가 부팅하기 전의 상태는 R1 풀다운에만 기대고 있다.
 
 **`colcon test`의 린터 57개 실패 (관문 "Clean" 미달)**
 
@@ -202,6 +269,14 @@ Merge ladder, as it happened:
 
 **실차:** [TODO(E/W): `MITT_VEHICLE=2`, `vehicle:=2`, `use_sim_time:=false`를 적은 명령 전체, 지도 파일, 지도에 차를 놓은 방법]
 
+**E 트랙 벤치 (Teensy 4.1, PlatformIO, 바퀴 들고):**
+
+1. 가변저항: 신호 기판 R2 절단, 와이퍼 → STRS SDA(핀 18). 브랜치 `firmware/steer-pot`에서
+   `cd firmware/bench && pio run -e pot_check -t upload -t monitor`. `c`/`l`/`r` 키로 직진·왼쪽 끝·오른쪽 끝 raw를 기록한다.
+2. E-stop·릴레이: `pio run -e estop_relay_check -t upload -t monitor`. `g` = DBW, `x` = STOCK.
+   기대 결과는 [01_relay_board.md](../../03_validation/03_relay_board/01_relay_board.md) 7단계 표.
+3. 본 펌웨어, 영점, 스윕: `docs/02_guide/01_firmware/05_steer_pot_guide.md` 6–7단계와 `docs/03_validation/01_firmware/04_steer_pot.md` §1 (브랜치 `firmware/steer-pot`).
+
 What is set outside the repository (udev rules, exported variables, firmware build options):
 
 - LiDAR udev 규칙 `/dev/mitt_lidar`, `rplidar_ros` 소스 빌드 (`docs/02_guide/05_sensors/01_lidar_camera_guide.md`)
@@ -216,4 +291,5 @@ What a reader outside the track got stuck on when they followed this: [TODO]
 ## AI assistance
 
 - **Track S:** Claude Code (Anthropic) — `mitt_bench` 도구와 테스트 코드 작성 보조, 결과 분석 스크립트.
+- **Track E (Leem1nwon):** Claude Code (Anthropic) — `estop_relay_check`·`pot_check` 스케치, PWM 신호 경로 그림 생성 스크립트, 검증 문서와 이 리포트의 E 부분 정리 보조. 배선, 장착, 측정은 사람이 했다.
 - [TODO: 다른 트랙]
