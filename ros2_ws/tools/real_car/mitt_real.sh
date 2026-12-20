@@ -37,7 +37,8 @@
 #   PAD_AXIS_LINEAR=1 PAD_AXIS_ANGULAR=2 PAD_ENABLE=4 PAD_TURBO=5   F710 in D mode (WSL: no xpad)
 #   TELEOP_V=0.25 TELEOP_W=0.2   stick scales, m/s and rad/s
 #   NAV_V=0.25                   Nav2 speed cap: the drive effort ceiling 0.25 tops out ~0.3 m/s
-#   MITT_EKF_IMU_YAW=1           0 = ekf_indoor.yaml alone (wheel yaw rate back in)
+#   MITT_EKF_YAW=gyro            EKF yaw source: gyro = IMU yaw rate + wheel rate backup (ekf_gyro_yaw.yaml),
+#                                imu = IMU absolute yaw only (ekf_imu_yaw.yaml), wheel = ekf_indoor.yaml alone
 #   BAG_DIR=$HOME/mitt_bags      where role bag writes
 #   MAP_DIR=<repo>/maps          where role savemap writes (savemap <name>)
 #   MAP=                         absolute path of the map .yaml for role loc
@@ -57,7 +58,7 @@ PAD_TURBO="${PAD_TURBO:-5}"
 TELEOP_V="${TELEOP_V:-0.25}"
 TELEOP_W="${TELEOP_W:-0.2}"
 NAV_V="${NAV_V:-0.25}"
-MITT_EKF_IMU_YAW="${MITT_EKF_IMU_YAW:-1}"
+MITT_EKF_YAW="${MITT_EKF_YAW:-gyro}"
 BAG_DIR="${BAG_DIR:-${HOME}/mitt_bags}"
 MAP_DIR="${MAP_DIR:-${REPO}/maps}"
 
@@ -145,7 +146,13 @@ case "${role}" in
     title "3 ekf"; ros_env
     wait_topic /joint_states "role stack"
     files=(--params-file "$(pkg_file mitt_localization config/ekf_indoor.yaml)")
-    if [ "${MITT_EKF_IMU_YAW}" = 1 ]; then files+=(--params-file "${HERE}/ekf_imu_yaw.yaml"); fi
+    case "${MITT_EKF_YAW}" in
+      gyro) files+=(--params-file "${HERE}/ekf_gyro_yaw.yaml") ;;
+      imu) files+=(--params-file "${HERE}/ekf_imu_yaw.yaml") ;;
+      wheel) ;;
+      *) echo "MITT_EKF_YAW must be gyro, imu or wheel (got ${MITT_EKF_YAW})" >&2; exit 1 ;;
+    esac
+    say "EKF yaw source: ${MITT_EKF_YAW}"
     run ros2 run robot_localization ekf_node --ros-args -r __node:=ekf_filter_node "${files[@]}" \
       -p use_sim_time:=false
     ;;
