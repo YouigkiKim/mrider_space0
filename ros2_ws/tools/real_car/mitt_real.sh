@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # MRider laptop stack for a real vehicle: SLAM + Nav2 + the F710, one role per terminal.
 #
-#   ros2_ws/tools/real_car/mitt_real.sh up          # all roles in one terminator window
+#   ros2_ws/tools/real_car/mitt_real.sh demo        # demo: everything, AMCL on the demo map
+#   ros2_ws/tools/real_car/mitt_real.sh up [map.yaml]   # everything in one terminator window:
+#                                                   #   with a map AMCL on it, without one live SLAM
 #   ros2_ws/tools/real_car/mitt_real.sh <role>      # one role in this terminal
 #   MITT_DRY_RUN=1 ros2_ws/tools/real_car/mitt_real.sh <role>   # print, do not run
 #
@@ -14,9 +16,12 @@
 #   nav2    nav2.launch.py on the live SLAM map, or on loc's saved map     waits for /map
 #   savemap map_saver_cli: the live SLAM map to MAP_DIR/<name>.pgm/.yaml   needs role slam
 #   loc     map_server + AMCL on MAP (instead of slam)                     waits for /odometry/filtered
+#   map     loc when MAP is set, else slam (the 4th pane of up)
 #   limits  Nav2 and teleop speed limits (ros2 param set)                  waits for controller_server
 #   rviz    rviz2 with mitt_bringup/rviz/mitt_real_monitor.rviz
 #   bag     ros2 bag record after Enter (Ctrl-C ends it)
+#   overlay RViz text overlays /overlay/state and /overlay/map (mitt_overlay.py); also prints
+#           mode and fault changes and link gaps, like status
 #   status  /mitt/dbw/status mode and faults (status_watch.py)
 #   clean   fastdds shm clean: shared-memory files left by killed ROS processes (up runs it)
 #
@@ -41,7 +46,8 @@
 #                                imu = IMU absolute yaw only (ekf_imu_yaw.yaml), wheel = ekf_indoor.yaml alone
 #   BAG_DIR=$HOME/mitt_bags      where role bag writes
 #   MAP_DIR=<repo>/maps          where role savemap writes (savemap <name>)
-#   MAP=                         absolute path of the map .yaml for role loc
+#   MAP=                         absolute path of the map .yaml for roles loc, map and overlay
+#   DEMO_MAP=<repo>/maps/demo_20261220.yaml   the map role demo uses
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -61,6 +67,7 @@ NAV_V="${NAV_V:-0.25}"
 MITT_EKF_YAW="${MITT_EKF_YAW:-gyro}"
 BAG_DIR="${BAG_DIR:-${HOME}/mitt_bags}"
 MAP_DIR="${MAP_DIR:-${REPO}/maps}"
+DEMO_MAP="${DEMO_MAP:-${MAP_DIR}/demo_20261220.yaml}"
 
 title() { printf '\033]0;%s\007' "$1"; }
 say() { echo "[mitt_real $(date +%H:%M:%S)] $*"; }
@@ -110,10 +117,23 @@ pkg_file() { echo "$(ros2 pkg prefix "$1")/share/$1/$2"; }
 
 role="${1:-}"
 case "${role}" in
+  demo)
+    exec "${SELF}" up "${DEMO_MAP}"
+    ;;
   up)
     command -v terminator >/dev/null || { echo "terminator is not installed (sudo apt install terminator)" >&2; exit 1; }
+    MAP="${2:-${MAP:-}}"
+    env_prefix=""
+    if [ -n "${MAP}" ]; then
+      MAP="$(realpath "${MAP}")"
+      [ -f "${MAP}" ] || { echo "no map file ${MAP}" >&2; exit 2; }
+      env_prefix="MAP=${MAP} "
+      say "AMCL on ${MAP}"
+    else
+      say "no map given: live SLAM (save it with: mitt_real.sh savemap <name>)"
+    fi
     conf="${XDG_RUNTIME_DIR:-/tmp}"; conf="${conf%/}/mitt_real_terminator.conf"
-    sed "s|@MITT_REAL_SH@|${SELF}|g" "${HERE}/mitt_real.terminator" > "${conf}"
+    sed -e "s|@MITT_REAL_SH@|${SELF}|g" -e "s|@MITT_ENV@|${env_prefix}|g" "${HERE}/mitt_real.terminator" > "${conf}"
     "${SELF}" clean || true
     say "terminator layout ${conf}"
     run terminator -g "${conf}" -l mitt_real
@@ -177,6 +197,9 @@ case "${role}" in
     say "map ${MAP}. AMCL waits for a 2D Pose Estimate in RViz."
     run ros2 launch mitt_navigation localization.launch.py map:="${MAP}" ekf:=false use_sim_time:=false
     ;;
+  map)
+    if [ -n "${MAP:-}" ]; then exec "${SELF}" loc; else exec "${SELF}" slam; fi
+    ;;
   nav2)
     title "5 nav2"; ros_env
     # map_server publishes /map once, transient_local: a volatile echo would wait forever
@@ -227,12 +250,17 @@ case "${role}" in
       /ackermann_steering_controller/odometry /ackermann_steering_controller/reference_unstamped \
       /mitt/dbw/status /mitt/dbw/command /joy /cmd_vel_joy /cmd_vel /joint_states /plan /goal_pose
     ;;
+  overlay)
+    title "9 overlay"; ros_env
+    export MAP="${MAP:-}"  # mitt_overlay.py reads it: set = AMCL on that map, empty = live SLAM
+    run python3 -u "${HERE}/mitt_overlay.py"
+    ;;
   status)
     title "9 status"; ros_env
     run python3 -u "${HERE}/status_watch.py"
     ;;
   *)
-    sed -n '2,40p' "${SELF}" | sed 's/^# \{0,1\}//'
+    sed -n '2,50p' "${SELF}" | sed 's/^# \{0,1\}//'
     [ -z "${role}" ] || { echo "unknown role: ${role}" >&2; exit 2; }
     ;;
 esac

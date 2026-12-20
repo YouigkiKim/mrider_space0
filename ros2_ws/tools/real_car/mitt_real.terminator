@@ -1,9 +1,9 @@
 # Terminator layout for mitt_real.sh. Do not start it directly: `mitt_real.sh up` replaces
-# @MITT_REAL_SH@ with the script's absolute path, writes the result to
+# @MITT_REAL_SH@ with the script's absolute path and @MITT_ENV@ with "MAP=<map.yaml> " (or nothing), writes the result to
 # $XDG_RUNTIME_DIR/mitt_real_terminator.conf and runs `terminator -g <that file> -l mitt_real`.
 # To keep it, copy that rendered file's [layouts] section into ~/.config/terminator/config.
 #
-#   | 1 agent  | 4 slam   | 9 status |
+#   | 1 agent  | 4 map    | 9 overlay|
 #   | 2 stack  | 5 nav2   | 8 bag    |
 #   | 3 ekf    | 6 limits | 7 rviz   |
 #
@@ -36,7 +36,7 @@
       parent = col0
       order = 0
       profile = default
-      command = bash -c '@MITT_REAL_SH@ agent; exec bash'
+      command = bash -c '@MITT_ENV@@MITT_REAL_SH@ agent; exec bash'
     [[[col0_rest]]]
       type = VPaned
       parent = col0
@@ -47,13 +47,13 @@
       parent = col0_rest
       order = 0
       profile = default
-      command = bash -c '@MITT_REAL_SH@ stack; exec bash'
+      command = bash -c '@MITT_ENV@@MITT_REAL_SH@ stack; exec bash'
     [[[ekf]]]
       type = Terminal
       parent = col0_rest
       order = 1
       profile = default
-      command = bash -c '@MITT_REAL_SH@ ekf; exec bash'
+      command = bash -c '@MITT_ENV@@MITT_REAL_SH@ ekf; exec bash'
     [[[cols_rest]]]
       type = HPaned
       parent = cols
@@ -69,7 +69,7 @@
       parent = col1
       order = 0
       profile = default
-      command = bash -c '@MITT_REAL_SH@ slam; exec bash'
+      command = bash -c '@MITT_ENV@@MITT_REAL_SH@ map; exec bash'
     [[[col1_rest]]]
       type = VPaned
       parent = col1
@@ -80,13 +80,13 @@
       parent = col1_rest
       order = 0
       profile = default
-      command = bash -c '@MITT_REAL_SH@ nav2; exec bash'
+      command = bash -c '@MITT_ENV@@MITT_REAL_SH@ nav2; exec bash'
     [[[limits]]]
       type = Terminal
       parent = col1_rest
       order = 1
       profile = default
-      command = bash -c '@MITT_REAL_SH@ limits; exec bash'
+      command = bash -c '@MITT_ENV@@MITT_REAL_SH@ limits; exec bash'
     [[[col2]]]
       type = VPaned
       parent = cols_rest
@@ -97,7 +97,7 @@
       parent = col2
       order = 0
       profile = default
-      command = bash -c '@MITT_REAL_SH@ status; exec bash'
+      command = bash -c '@MITT_ENV@@MITT_REAL_SH@ overlay; exec bash'
     [[[col2_rest]]]
       type = VPaned
       parent = col2
@@ -108,11 +108,11 @@
       parent = col2_rest
       order = 0
       profile = default
-      command = bash -c '@MITT_REAL_SH@ bag; exec bash'
+      command = bash -c '@MITT_ENV@@MITT_REAL_SH@ bag; exec bash'
     [[[rviz]]]
       type = Terminal
       parent = col2_rest
       order = 1
       profile = default
-      command = bash -c '@MITT_REAL_SH@ rviz; exec bash'
+      command = bash -c '@MITT_ENV@@MITT_REAL_SH@ rviz; exec bash'
 [plugins]
