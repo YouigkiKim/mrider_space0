@@ -84,12 +84,16 @@ def generate_launch_description():
                 "launch", "ekf.launch.py",
             ])
         ]),
-        launch_arguments={"use_sim_time": use_sim_time}.items(),
+        launch_arguments={"use_sim_time": use_sim_time,
+                          "ekf_params": LaunchConfiguration("ekf_params")}.items(),
         condition=IfCondition(LaunchConfiguration("ekf")),
     )
 
     return LaunchDescription([
         DeclareLaunchArgument("use_sim_time", default_value="true"),
+        DeclareLaunchArgument(
+            "ekf_params", default_value="",
+            description="Optional extra EKF parameter file, passed to ekf.launch.py."),
         DeclareLaunchArgument(
             "ekf", default_value="true",
             description="Start the EKF. Set false only if one is already "

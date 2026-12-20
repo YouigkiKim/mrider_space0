@@ -79,7 +79,22 @@ def _set_goal_checker(xy, yaw, env, log):
     return held
 
 
-def _run_goals(goals, vehicle, course, goal_timeout, log, tolerances=(None, None)):
+def _set_speed(v, env, log):
+    """The car's Nav2 speed cap, as ros2_ws/tools/real_car/mitt_real.sh (role limits) sets it."""
+    sets = [('/controller_server', 'FollowPath.desired_linear_vel', str(v)),
+            ('/controller_server', 'FollowPath.regulated_linear_scaling_min_speed', '0.15'),
+            ('/velocity_smoother', 'max_velocity', f'[{v}, 0.0, 1.0]'),
+            ('/velocity_smoother', 'min_velocity', f'[-{v}, 0.0, -1.0]')]
+    ok = True
+    for node, param, value in sets:
+        r = subprocess.run(['ros2', 'param', 'set', node, param, value], env=env,
+                           capture_output=True, text=True, timeout=30)
+        log.write(f'[nav2_rehearsal] set {node} {param} {value}: {r.stdout.strip()} {r.stderr.strip()}\n')
+        ok = ok and 'Set parameter successful' in r.stdout
+    return ok
+
+
+def _run_goals(goals, vehicle, course, goal_timeout, log, tolerances=(None, None), speed=None):
     """Initial pose, then each goal through navigate_to_pose. Returns the legs (nav_goals.leg)."""
     from geometry_msgs.msg import PoseWithCovarianceStamped
     from nav2_msgs.action import NavigateToPose
@@ -132,6 +147,8 @@ def _run_goals(goals, vehicle, course, goal_timeout, log, tolerances=(None, None
             return legs, checker
         checker = _set_goal_checker(*tolerances, dict(os.environ), log)
         log.write(f'[nav2_rehearsal] goal checker {checker}\n')
+        if speed is not None:
+            checker['speed_cap_m_s'] = speed if _set_speed(speed, dict(os.environ), log) else None
         spin_for(2.0)
         if not truth:
             say('no ground truth from Gazebo')
@@ -233,6 +250,9 @@ def main(argv=None):
                     help="set the goal checker's xy_goal_tolerance (m) before the goals; "
                          'default: as nav2_params.yaml has it')
     ap.add_argument('--yaw-tolerance', type=float, help='likewise yaw_goal_tolerance (rad)')
+    ap.add_argument('--nav-speed', type=float,
+                    help="cap Nav2's speed (m/s) as the car's mitt_real.sh does (0.25)")
+    ap.add_argument('--ekf-params', help='extra EKF parameter file, passed to localization.launch.py')
     ap.add_argument('--goal-timeout', type=float, default=240.0, help='wall seconds per goal')
     ap.add_argument('--timeout', type=float, default=180.0, help='for the twin to come up')
     args = ap.parse_args(argv)
@@ -274,8 +294,11 @@ def main(argv=None):
         # count how often that was needed.
         restarts = 0
         while True:
-            loc = _start(['ros2', 'launch', 'mitt_navigation', 'localization.launch.py',
-                          f'map:={map_yaml}'], log, env)
+            loc_cmd = ['ros2', 'launch', 'mitt_navigation', 'localization.launch.py',
+                       f'map:={map_yaml}']
+            if args.ekf_params:
+                loc_cmd.append(f'ekf_params:={os.path.abspath(args.ekf_params)}')
+            loc = _start(loc_cmd, log, env)
             if _lifecycle_active('/amcl', env, 30.0):
                 break
             log.write('[nav2_rehearsal] AMCL not active after 30 s: restarting localization\n')
@@ -297,7 +320,7 @@ def main(argv=None):
         procs.append(_start(['ros2', 'launch', 'mitt_navigation', 'nav2.launch.py',
                              f'vehicle:={args.vehicle}'], log, env))
         legs, checker = _run_goals(goals, int(args.vehicle), course, args.goal_timeout, log,
-                                   (args.xy_tolerance, args.yaw_tolerance))
+                                   (args.xy_tolerance, args.yaw_tolerance), args.nav_speed)
     finally:
         for p in reversed(procs):
             _stop(p)
@@ -317,6 +340,7 @@ def main(argv=None):
         'map': os.path.basename(map_yaml),
         'planner_radius_m': round(radius, 3),
         'goal_checker': checker,
+        'ekf_params': os.path.basename(args.ekf_params) if args.ekf_params else None,
         'localization_restarts': restarts,
         'goals_sent': len(goals),
         'goals_succeeded': sum(g['status'] == 'SUCCEEDED' for g in legs),
