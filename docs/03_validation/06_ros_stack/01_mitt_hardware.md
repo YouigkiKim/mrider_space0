@@ -106,6 +106,7 @@ PC: WSL2 Ubuntu 22.04, ROS 2 Humble, hardware_interface 2.54.4, ackermann_steeri
 | 2026-12-20 | 커밋 전 | 검토 반영 뒤 launch 건식 평가 | 20/20 PASS | ✅ |
 | — | — | 연기 시험 (1.2) | 아직 안 함 | ⏳ |
 | — | — | 실차 (1.3) | 아직 안 함 | ⏳ |
+| 2026-12-20 | `ros/real-car` `5fc064b`, 펌웨어 `96db352` | 1층 SLAM 맵핑 (FlySky MANUAL, 한 바퀴 돌아 출발점 복귀) | 복도는 깔끔, 로비는 흩어짐. 출발점에서 `/odometry/filtered` 0.49 m, SLAM `map → odom` 19 m·24.6°. 고리 닫힘 실패 ([개발 기록](../../01_development/06_ros_stack/01_mitt_hardware_development.md), "1층 SLAM 맵핑 실패" 절) | ❌ 한계 |
 
 생명주기 테스트가 확인한 것(가짜 Teensy, 200 Hz best-effort):
 

@@ -269,6 +269,30 @@ scratch에서 만든 참조 구현(테스트 27개 통과)을 옮긴 뒤, 가짜
   `ROS_LOCALHOST_ONLY=1`로 돌린다. 차량 도메인(11–13, 98)의 셸에서 `colcon test`를 해도 차와 섞이지 않는다.
 - launch 확인은 `generate_launch_description()`과 `OpaqueFunction`만 평가하는 스크립트로 했다. 노드는 하나도 실행하지 않았다.
 
+### 1층 SLAM 맵핑 실패: 넓고 특징이 적은 로비 (2026-12-20)
+
+![1층 맵핑 중 RViz 화면](images/floor1_slam_fail_20261220.png)
+
+- **문제:** 지하(`maps/demo_20261220`)는 한 번에 맵핑됐는데, 1층은 한 바퀴 돌아 출발점에 왔는데도 지도가 엉망이었다.
+  오른쪽·위쪽 복도는 벽이 직선으로 깔끔한데, 가운데 로비는 점이 흩어지고 궤적(포즈 그래프)이 지그재그로 튀었다.
+  주행은 FlySky MANUAL(SwC 가운데)로 했다. 하드웨어 플러그인은 mode와 관계없이 `drive_ticks`로 오도메트리를 내므로
+  맵핑에는 F710이나 AUTO가 필요 없다(`mitt_system.cpp`의 `odometer_->update`).
+- **진단:** 출발점에 돌아온 상태에서 두 값을 비교했다.
+  - `/odometry/filtered`(바퀴 + IMU yaw): (0.36, 0.32) m. 출발점에서 **0.49 m**, 사용자가 본 "대충 처음 위치"와 맞다.
+  - `map → odom` TF(SLAM의 보정량): (11.09, 15.52) m, yaw **24.6°**. SLAM은 차가 출발점에서 19 m 떨어져 있다고 본다.
+  - 같은 시간 DBW 상태: 오류 0, MANUAL 유지, status 끊김 0.28 s 한 번, `drive_ticks` 재기준 3번(각각 한 샘플만 버림).
+- **원인:** 오도메트리는 맞았고 **SLAM의 스캔 맞추기가 로비에서 틀어졌다.** 고리도 닫히지 않았다(출발점을 19 m 밖으로 보므로
+  `loop_search_maximum_distance 3.0` 안에 들어오지 않는다).
+  - 로비가 넓어 벽이 멀다. `slam_toolbox.yaml`의 `max_laser_range 12.0`(A1 프로파일)보다 먼 벽은 버려진다.
+    실제 라이다는 `max_distance 16.0 m`로 시작한다(rplidar 로그).
+  - 남는 것은 의자·기둥·유리·사람처럼 스캔마다 다르게 보이는 점이다(사진의 흩어진 검은 점).
+  - 수동 주행의 빠른 회전은 앞뒤 스캔이 덜 겹친다.
+- **결론(한계):** 이 설정과 라이다로는 1층 로비 같은 **넓고 특징이 적은 공간을 맵핑할 수 없다.**
+  데모는 지하 지도로 한다. 실패한 지도는 `maps/floor1_20261220_fail.*`(pgm/yaml/posegraph/data, git 무시)로 남겼다.
+- **다시 시도한다면(미검증):** `max_laser_range`를 16으로, 회전은 천천히, 로비는 가로지르지 말고 벽을 따라간다,
+  사람이 적을 때 한다. 스캔 맞추기보다 오도메트리를 더 믿게 하는 slam_toolbox 파라미터(`distance_variance_penalty`,
+  `angle_variance_penalty` 등)는 바꿔 보지 않았다.
+
 ## 다음 단계
 
 1. 차 없이 연기 시험: agent를 끄고 `real.launch.py vehicle:=2 agent:=false lidar:=false camera:=false`, 가짜 status를
@@ -296,6 +320,7 @@ scratch에서 만든 참조 구현(테스트 27개 통과)을 옮긴 뒤, 가짜
 | 조향 재보정 | 2026-12-20 좌·우 한계를 다시 재고 영점을 저장했다(c_L 3719, c_R 3230, c0 3503, k 0.07358 °/count). `vehicle_config.h`는 `firmware/steer-pot` 8e76e33, 기록은 `config/calibration/steering.yaml` | 완료 |
 | FAULT_ENCODER와 속도 | 묶을지 | `[POLICY]` |
 | 라이다 외부 파라미터 | yaw 180°(손 시험, 박스로 1° 안 확인), x 0.57(박스로 다듬음)·y 0·z 0.40(줄자) | 완료. SLAM에서 돌 때 벽이 두 겹이면 yaw 다시 |
+| 넓은 공간 SLAM | 1층 로비에서 맵핑 실패. 오도메트리는 0.49 m 안으로 돌아왔는데 SLAM 보정은 19 m·24.6° 틀어짐. 멀고 적은 벽, `max_laser_range 12`, 움직이는 사람 (개발 과정 "1층 SLAM 맵핑 실패" 절) | 한계. 데모는 지하 지도 |
 
 ## 마지막 갱신
 
