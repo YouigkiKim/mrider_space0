@@ -85,12 +85,23 @@ def _set_speed(v, env, log):
             ('/controller_server', 'FollowPath.regulated_linear_scaling_min_speed', '0.15'),
             ('/velocity_smoother', 'max_velocity', f'[{v}, 0.0, 1.0]'),
             ('/velocity_smoother', 'min_velocity', f'[-{v}, 0.0, -1.0]')]
+    # One call can hang while Nav2 is busy (seen on the car, and in the twin on 2026-12-20), so each
+    # set gets 15 s and 3 tries, as mitt_real.sh does, and a failure is logged, not raised.
     ok = True
     for node, param, value in sets:
-        r = subprocess.run(['ros2', 'param', 'set', node, param, value], env=env,
-                           capture_output=True, text=True, timeout=30)
-        log.write(f'[nav2_rehearsal] set {node} {param} {value}: {r.stdout.strip()} {r.stderr.strip()}\n')
-        ok = ok and 'Set parameter successful' in r.stdout
+        done = False
+        for attempt in range(1, 4):
+            try:
+                r = subprocess.run(['ros2', 'param', 'set', node, param, value], env=env,
+                                   capture_output=True, text=True, timeout=15)
+                done = 'Set parameter successful' in r.stdout
+                log.write(f'[nav2_rehearsal] set {node} {param} {value} (try {attempt}): '
+                          f'{r.stdout.strip()} {r.stderr.strip()}\n')
+            except subprocess.TimeoutExpired:
+                log.write(f'[nav2_rehearsal] set {node} {param} {value} (try {attempt}): timed out\n')
+            if done:
+                break
+        ok = ok and done
     return ok
 
 
