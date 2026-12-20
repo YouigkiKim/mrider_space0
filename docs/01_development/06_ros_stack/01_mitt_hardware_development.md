@@ -289,9 +289,21 @@ scratch에서 만든 참조 구현(테스트 27개 통과)을 옮긴 뒤, 가짜
   - 수동 주행의 빠른 회전은 앞뒤 스캔이 덜 겹친다.
 - **결론(한계):** 이 설정과 라이다로는 1층 로비 같은 **넓고 특징이 적은 공간을 맵핑할 수 없다.**
   데모는 지하 지도로 한다. 실패한 지도는 `maps/floor1_20261220_fail.*`(pgm/yaml/posegraph/data, git 무시)로 남겼다.
-- **다시 시도한다면(미검증):** `max_laser_range`를 16으로, 회전은 천천히, 로비는 가로지르지 말고 벽을 따라간다,
-  사람이 적을 때 한다. 스캔 맞추기보다 오도메트리를 더 믿게 하는 slam_toolbox 파라미터(`distance_variance_penalty`,
-  `angle_variance_penalty` 등)는 바꿔 보지 않았다.
+- **재시도(같은 날 16:31–16:41): 역시 실패.**
+  - 바꾼 것: `tools/real_car/slam_near_range.yaml`에 `max_laser_range 16.0`, `scan_buffer_maximum_scan_distance 16.0`
+    (`ros2 param get`으로 16.0 확인). 출발은 벽이 가까운 오른쪽 복도, 주행은 벽을 따라 천천히.
+  - 결과: 출발점 근처로 돌아왔는데 SLAM은 차를 원점에서 14 m 떨어진 곳에 두었다(`map → base_link` (13.5, 3.7) m).
+    오른쪽 벽이 두 겹으로 그려졌다(아래 그림). 지도는 `maps/floor1_20261220_fail2.*`.
+  - 16 m 설정은 효과가 없어 되돌렸다(커밋하지 않음).
+
+  ![1층 재시도 지도](images/floor1_slam_fail2_20261220.png)
+
+  - 재시도 중 16:35:35에 구동 STALL(faults 8)이 걸려 FlySky가 듣지 않았다. 같은 펌웨어를 다시 올려(`pio run -e mitt_dbw_v2
+    -t nobuild -t upload`) 로직 배터리를 빼지 않고 재부팅했고, SLAM은 켜 둔 채 이어서 돌았다(플러그인이 `drive_ticks`를 재기준).
+    어느 감시(1·2·4)였는지는 status로 구분할 수 없다. "아주 천천히" 몬 것(감시 1: 힘은 있는데 4 s 안 구름)이 후보다.
+- **남은 방법(미검증):** 스캔 맞추기보다 오도메트리를 더 믿게 하는 slam_toolbox 파라미터(`distance_variance_penalty`,
+  `angle_variance_penalty`, `correlation_search_space_dimension` 등). 이번 두 번 모두 오도메트리가 출발점 근처로
+  돌아왔으므로 효과가 있을 수 있다. 데모 뒤로 미룬다.
 
 ## 다음 단계
 
@@ -320,7 +332,7 @@ scratch에서 만든 참조 구현(테스트 27개 통과)을 옮긴 뒤, 가짜
 | 조향 재보정 | 2026-12-20 좌·우 한계를 다시 재고 영점을 저장했다(c_L 3719, c_R 3230, c0 3503, k 0.07358 °/count). `vehicle_config.h`는 `firmware/steer-pot` 8e76e33, 기록은 `config/calibration/steering.yaml` | 완료 |
 | FAULT_ENCODER와 속도 | 묶을지 | `[POLICY]` |
 | 라이다 외부 파라미터 | yaw 180°(손 시험, 박스로 1° 안 확인), x 0.57(박스로 다듬음)·y 0·z 0.40(줄자) | 완료. SLAM에서 돌 때 벽이 두 겹이면 yaw 다시 |
-| 넓은 공간 SLAM | 1층 로비에서 맵핑 실패. 오도메트리는 0.49 m 안으로 돌아왔는데 SLAM 보정은 19 m·24.6° 틀어짐. 멀고 적은 벽, `max_laser_range 12`, 움직이는 사람 (개발 과정 "1층 SLAM 맵핑 실패" 절) | 한계. 데모는 지하 지도 |
+| 넓은 공간 SLAM | 1층 로비에서 맵핑 2회 실패(12 m, 16 m 설정). 오도메트리는 0.49 m 안으로 돌아왔는데 SLAM 보정은 19 m·24.6° 틀어짐. 멀고 적은 벽, `max_laser_range 12`, 움직이는 사람 (개발 과정 "1층 SLAM 맵핑 실패" 절) | 한계. 데모는 지하 지도 |
 
 ## 마지막 갱신
 
