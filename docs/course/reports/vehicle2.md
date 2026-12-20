@@ -116,7 +116,7 @@ SeokJaeKim이 만들었다. 팀 PR #2, #4, #5, #6, #7, #8, #9 (모두 `main`에 
 | USB session dropouts | 0 over ≥ 30 min | [TODO(E)] | | | |
 | Joystick to wheel latency | ≤ 100 ms p95 | [TODO(E/W)] | | | |
 | Same launch, sim and hardware | plugin only | **트윈 쪽만 통과**: 화면 없이 21 s에 뜸, 컨트롤러 2개 active, 필요한 토픽 모두 있음. 실차 쪽 미측정: `mitt_hardware` 없음. 가짜 실차 기록으로 비교 도구는 시험함(차이 11개가 모두 허용된 4종류로 분류) | 트윈 1회 | `twin_launch_check` → `launch_inventory check`, 커밋 `0ce7fa6` | [03_twin_launch_check.md](../../03_validation/04_simulation/03_twin_launch_check.md) |
-| Twin vs vehicle | within 10% | 휠베이스 0% 통과. 회전반경 −3.5% / −0.4% 통과. 조향 바깥 0% 통과, **안쪽 −24% 실패**. 조향 속도(트윈 1.0 rad/s)·명령 지연(트윈 p95 20 ms)은 **실차 미측정**: 실차에서 ROS 명령으로 조향을 움직일 수 없음(`mitt_hardware` 없음) | 원 주행 좌우 각 1회, 조향 12회 | `sim_vs_real`, 커밋 `535cbfa`, 2026-11-29 | [01_sim_vs_real.md](../../03_validation/04_simulation/01_sim_vs_real.md) |
+| Twin vs vehicle | within 10% | 휠베이스 0% 통과. 회전반경 −3.5% / −0.4% 통과. 조향 바깥 0% 통과, **안쪽 −24% 실패**. 조향 속도 **제한**은 1.0 대 1.0 rad/s로 0% 통과. 실제로 따라간 속도는 실차 0.76 rad/s(중앙값) 대 트윈 1.0으로 **10% 밖**. 조향 출발 지연은 실차 228 ms(중앙값, 134–254) 대 트윈 20 ms로 **10% 밖** (§4.5) | 트윈: 원 주행 좌우 각 1회, 조향 12회. 실차 조향: 6구간 | 트윈 `sim_vs_real`, 커밋 `535cbfa`, 2026-11-29. 실차 조향: 주행 bag 분석, 2026-12-20, 펌웨어 커밋 미기록 | [01_sim_vs_real.md](../../03_validation/04_simulation/01_sim_vs_real.md) |
 | Odometry drift, 20 m straight | ≤ 2% | 실차 [TODO]. 트윈: 바퀴 0.13%, EKF 0.02% | 트윈 1회 | `odometry_rehearsal`, 커밋 `20357e7` | [05_odometry_rehearsal.md](../../03_validation/04_simulation/05_odometry_rehearsal.md) |
 | Heading after 20 m figure-8 | ≤ 5° | 실차 [TODO]. 트윈: 끝 0.004°이지만 도중 최대 7.1°. **차량 2는 최소 회전반경 2.15 m 때문에 20 m 8자를 돌 수 없어** 큰 8자로 대신함 | 트윈 1회 | 같음 | 같음 |
 | SLAM loop | ≥ 30 m, walls within 10 cm | 실차 [TODO: 로비 구역, 루프 길이, 벽 일치]. 트윈: 36.1 m 루프, 벽 칸 100%가 10 cm 이내(95% 6.5 cm), 수정 없이 Nav2 로드 | 트윈 1회 | `slam_rehearsal`, 커밋 `75b0b23` | [04_slam_rehearsal.md](../../03_validation/04_simulation/04_slam_rehearsal.md) |
@@ -234,7 +234,20 @@ Merge ladder, as it happened:
 - **Outcome:** 목표 도달 **0/5 → 5/5** (다시 띄움 1번). **근본 원인은 고치지 못함.**
   실차 시연에서도 2D Pose Estimate 전에 `ros2 lifecycle get /amcl`이 `active`인지 확인해야 한다.
 
-### 4.5 [TODO: 다른 실차 실패 — C/W]
+### 4.5 조향이 목표값보다 약 0.2초 늦게 출발함 (트윈 대 실차)
+
+- **Observed:** 목표값이 1 rad/s로 움직이기 시작한 뒤 측정각이 0.5° 움직일 때까지 중앙값 228 ms(134–254 ms, 6구간).
+  그 뒤 순간 최대 1.17 rad/s로 따라잡아서, 10–90% 평균 속도는 0.76 rad/s다. 트윈은 출발 지연 20 ms, 속도 1.0 rad/s.
+- **Subsystem:** Teensy 조향 위치 루프(데드밴드 0.5°, 0.75°부터 다시 움직임)와 조향 구동계의 정지마찰.
+  자율주행 모드와 RC 모드가 같은 루프를 쓰므로 자율주행 때도 같다. 트윈의 조향 관절 모델에는 둘 다 없다.
+- **Evidence:** 실차 주행 bag `floor1_slam_odomtrust_*`(2026-12-20, MANUAL_RC 모드로 기록)의 `steering_setpoint`와
+  `steering_angle`(가변저항, 207 Hz). 출발 effort 0.12–0.17. 데드밴드와 정지마찰 중 무엇이 주원인인지는 이 데이터로 가르지 못한다.
+  [01_sim_vs_real.md](../../03_validation/04_simulation/01_sim_vs_real.md) "실차 측정".
+- **Change:** 없음.
+- **Outcome:** 고치지 않음. 트윈 대 실차 관문의 조향 속도·지연은 10% 밖이다. 이 차이를 줄이려면 트윈 조향 관절에 지연이나
+  데드밴드를 넣거나, 펌웨어 데드밴드를 줄여 다시 재야 한다. 측정 당시 펌웨어 커밋은 bag에 남지 않아 적지 못했다.
+
+### 4.6 [TODO: 다른 실차 실패 — C/W]
 
 - **Observed:**
 - **Subsystem:**
