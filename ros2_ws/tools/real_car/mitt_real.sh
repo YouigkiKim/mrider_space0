@@ -236,27 +236,50 @@ case "${role}" in
       say "waiting for Nav2 (role nav2)"; sleep 3
     done
     # One call can hang while Nav2 is still busy (2026-12-20 15:25: the first set returned and the
-    # second never did, so the velocity smoother kept 0.6 m/s). Each set gets 10 s and 3 tries,
-    # and a failure is reported instead of silently leaving a default.
-    pset() {
-      local i
-      for i in 1 2 3; do
-        timeout 10 ros2 param set "$@" >/dev/null 2>&1 && { say "set $*"; return 0; }
-        say "retry $i: $*"
-      done
-      say "FAILED: $*  (set it by hand before driving)"; return 1
+    # second never did, so the velocity smoother kept 0.6 m/s). And `ros2 param set` exits 0 even
+    # when the node rejects the value, so a "set" is believed only after a `ros2 param get` reads
+    # it back (2026-12-20 run 2, 20:52: this role had run, yet /cmd_vel reached 0.60 m/s).
+    # Each value gets 10 s per call and 5 tries.
+    pis() {  # node param numbers...: true if `ros2 param get` reads back exactly these numbers
+      local node="$1" name="$2"; shift 2
+      timeout 10 ros2 param get "${node}" "${name}" 2>/dev/null | python3 -c '
+import re, sys
+text = sys.stdin.read().split("is:", 1)[-1]
+got = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?(?:[eE]-?\d+)?", text.replace("array(\x27d\x27", ""))]
+want = [float(x) for x in sys.argv[1:]]
+sys.exit(0 if len(got) == len(want) and all(abs(a - b) < 1e-6 for a, b in zip(got, want)) else 1)
+' "$@"
     }
-    ok=0
-    pset /controller_server FollowPath.desired_linear_vel "${NAV_V}" || ok=1
-    pset /controller_server FollowPath.regulated_linear_scaling_min_speed 0.15 || ok=1
-    pset /velocity_smoother max_velocity "[${NAV_V}, 0.0, 1.0]" || ok=1
-    pset /velocity_smoother min_velocity "[-${NAV_V}, 0.0, -1.0]" || ok=1
-    pset /teleop_twist_joy_node scale_angular_turbo.yaw "${TELEOP_W}" || ok=1
-    if [ "${ok}" = 0 ]; then
+    pset() {  # node param value numbers...
+      local node="$1" name="$2" value="$3" i; shift 3
+      for i in 1 2 3 4 5; do
+        timeout 10 ros2 param set "${node}" "${name}" "${value}" >/dev/null 2>&1
+        if pis "${node}" "${name}" "$@"; then say "set and read back: ${node} ${name} ${value}"; return 0; fi
+        say "retry ${i}: ${node} ${name} ${value} (read back differs)"; sleep 2
+      done
+      say "FAILED: ${node} ${name} ${value}  (set it by hand before driving)"; return 1
+    }
+    caps() {
+      local ok=0
+      pset /controller_server FollowPath.desired_linear_vel "${NAV_V}" "${NAV_V}" || ok=1
+      pset /controller_server FollowPath.regulated_linear_scaling_min_speed 0.15 0.15 || ok=1
+      pset /velocity_smoother max_velocity "[${NAV_V}, 0.0, 1.0]" "${NAV_V}" 0 1 || ok=1
+      pset /velocity_smoother min_velocity "[-${NAV_V}, 0.0, -1.0]" "-${NAV_V}" 0 -1 || ok=1
+      return "${ok}"
+    }
+    if caps && pset /teleop_twist_joy_node scale_angular_turbo.yaw "${TELEOP_W}" "${TELEOP_W}"; then
       say "Nav2 capped at ${NAV_V} m/s, stick turbo yaw ${TELEOP_W}. Ready: SwC KILL -> MANUAL -> AUTO."
     else
-      say "NOT all limits are set: see FAILED above"; exit 1
+      say "NOT all limits are set: see FAILED above. DO NOT drive in AUTO."; exit 1
     fi
+    # Keep watching: if Nav2 is restarted or a value is changed, the cap would silently be gone.
+    while sleep 5; do
+      if ! pis /velocity_smoother max_velocity "${NAV_V}" 0 1 ||
+         ! pis /controller_server FollowPath.desired_linear_vel "${NAV_V}"; then
+        say "speed cap is NOT ${NAV_V} m/s any more: setting it again"
+        caps && say "Nav2 capped at ${NAV_V} m/s again"
+      fi
+    done
     ;;
   rviz)
     title "7 rviz"; ros_env

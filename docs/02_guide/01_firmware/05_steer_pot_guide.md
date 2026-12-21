@@ -8,7 +8,10 @@
 - **확인 방법과 측정값:** [조향 가변저항 검증](../../03_validation/01_firmware/04_steer_pot.md)
 - **배선 전체:** [전체 배선 가이드](../02_power_wire/01_system_wiring_guide.md) 표 ① 아래 2호차 메모
 - **원본:** `docs/design/dbw.md` §6(가변저항은 대안), `docs/design/calibration.md` §1.1(영점)·§1.2(counts→각도)
-- **마지막 확인:** 2026-12-20 · `firmware/steer-pot` `8e76e33`
+- **마지막 갱신:** 2026-12-21 · 펌웨어 `96db352`, 보정 도구 `013a301`
+
+> [!TIP]
+> **보정만 급하면 3장만 따라 하면 된다.** 끝 값까지 다시 재면 0–8단계, 영점만 어긋났으면 0단계와 7단계다.
 
 ---
 
@@ -28,7 +31,7 @@ STRP GND ────┘
 - 가변저항 양끝에 3.3 V와 GND를 걸면, 와이퍼 전압은 **축이 돈 비율**만큼의 3.3 V다.
 - Teensy ADC도 같은 3.3 V를 기준으로 잰다. 그래서 `raw = 4095 × (돈 비율)`이고, 3.3 V가 조금 흔들려도 raw는 그대로다.
   `dbw.md` §6이 말하는 "ratiometric-reference dependency so supply drift cancels"가 이것이다.
-- 전압으로 보고 싶으면 `V = raw × 3.3 / 4095`. 예: 왼쪽 끝 3719 → 2.997 V.
+- 전압으로 보고 싶으면 `V = raw × 3.3 / 4095`. 예: 왼쪽 끝 3709 → 2.989 V.
 
 ### 1.2 raw → 각도
 
@@ -38,16 +41,16 @@ STRP GND ────┘
 
 | 기호 | 뜻 | 2호차 값 (2026-12-20) | 어디에 |
 |---|---|---|---|
-| `c_L`, `c_R` | 왼쪽·오른쪽 끝까지 돌렸을 때 raw | 3719, 3230 | `vehicle_config.h` 상수 |
-| `θ_L`, `θ_R` | 그때의 바퀴 각도 | +15.52°, −20.46° (**자리표시자**, 각도계 측정 전) | `k` 식 안 |
-| `k` | 1 count당 각도 | 35.98 / 489 = 0.07358 °/count | `kSteerPotDegPerCount` |
+| `c_L`, `c_R` | 왼쪽·오른쪽 끝까지 돌렸을 때 raw | 3709, 3223 | `vehicle_config.h` 상수 |
+| `θ_L`, `θ_R` | 그때의 바퀴 각도 | +15.52°, −20.46° (선을 긋고 삼각법으로 잰 값, 2026-11-28) | `k` 식 안 |
+| `k` | 1 count당 각도 | 35.98 / 486 = 0.07403 °/count | `kSteerPotDegPerCount` |
 | `c0` | 바퀴가 똑바를 때 raw | 3503 | **EEPROM** (영점 서비스가 저장) |
 
-- 예: 왼쪽 끝 3719 → 0.07358 × (3719 − 3503) = **+15.89°**, 오른쪽 끝 3230 → **−20.09°**.
+- 예: 왼쪽 끝 3709 → 0.07403 × (3709 − 3503) = **+15.25°**, 오른쪽 끝 3223 → **−20.73°**.
 - `c0`는 상수가 아니다. 바퀴를 똑바로 두고 영점 서비스를 부르면 Teensy가 그때 raw를 저장한다. 재부팅해도 남는다.
-- `c0`는 반드시 `c_R`와 `c_L` 사이(3231..3718)여야 한다. 아니면 θ_L > 0 > θ_R이 깨져 `FAULT_ENCODER`가 계속 뜬다.
-- 가변저항은 약 301°(= |k| × 4096) 돌 수 있고, 바퀴 끝에서 끝까지는 그중 489 counts(약 36°)만 쓴다.
-  가변저항이 킹핀과 1:1로 돈다고 보고 계산한 값이다. 끝각이 자리표시자라 각도계로 재기 전에는 확정이 아니다(`pot_check`는 270–300°를 예상값으로 보여 준다).
+- `c0`는 반드시 `c_R`와 `c_L` 사이(3224..3708)여야 한다. 아니면 θ_L > 0 > θ_R이 깨져 `FAULT_ENCODER`가 계속 뜬다.
+- 가변저항은 약 303°(= |k| × 4096) 돌 수 있고, 바퀴 끝에서 끝까지는 그중 486 counts(약 36°)만 쓴다.
+  가변저항이 킹핀과 1:1로 돈다고 보고 계산한 값이다(`pot_check`는 270–300°를 예상값으로 보여 준다).
 
 ### 1.3 부호
 
@@ -68,16 +71,28 @@ STRP GND ────┘
 
 - 4나 5에서 걸리면 `angle_ok`가 꺼지고 `/mitt/dbw/status`의 `faults`에 `FAULT_ENCODER`(1)가 켜진다. 좋은 값이 200 ms 이어지면 풀린다.
   단, 고장 동안 값이 끊겼다가 고장 전 자리에서 1° 넘게 떨어진 곳으로 돌아오면 기준 래치가 걸려, 재부팅하거나 끝 확인을 통과한 영점을 다시 잡을 때까지 꺼진 채로 있다(`src/core/input/angle_check.cpp`).
-- 지금 2호차는 `kSteerSensorUsed = false`라 `angle_ok`가 arm이나 정지에 쓰이지 않는다. 보고만 한다.
+- 2호차는 `kSteerSensorUsed = true`다. `angle_ok`가 꺼져 있으면 arm되지 않고, 주행 중 꺼지면 ESTOP이다. 다시 달리려면 RC로 재허가한다(SwC KILL → MANUAL).
 - 각 수치를 왜 골랐는지는 [개발 기록](../../01_development/01_firmware/07_steer_pot_development.md) §3.5에 있다.
 
-### 1.5 R2를 잘라야 하는 이유
+### 1.5 조향 루프는 이 각도로 무엇을 하나
+
+```
+목표각 (스틱 또는 /mitt/dbw/command) ──▶ 한계로 자름 ──▶ PD + 마찰 보상 ──▶ 펄스 (핀 2) ──▶ 조향 모터
+                                                        ▲                                  │
+                                                        └──── 측정각 = k (raw − c0) ◀── 가변저항 ┘
+```
+
+- 목표각은 `c0`로 계산한 끝각보다 1.5° 안쪽에서 자른다. `c0` 3503이면 +13.75° .. −19.23°다. 자를 때는 `faults`에 4(`FAULT_AT_LIMIT`)가 켜지고, 이것은 고장이 아니다.
+- 그래서 **보정이 틀리면 한계와 직진이 함께 틀린다.** 영점이 6° 틀리면 "직진" 명령에 차가 휘고, 한쪽 끝을 세게 밀게 된다.
+- 게인과 시험 결과: [폐루프 튜닝 기록](../../01_development/01_firmware/09_pid_tunning/01_tuning_process.md).
+
+### 1.6 R2를 잘라야 하는 이유
 
 - 신호 기판의 R2는 원래 AS5600용 SDA 풀업(4.7 kΩ, 3.3 V로)이다. 와이퍼가 이 선을 쓰므로 R2가 있으면 와이퍼를 3.3 V 쪽으로 끌어당긴다.
 - 그러면 raw가 위쪽으로 몰리고 각도와 비례하지 않는다. `pot_check`는 10 kΩ 가변저항이면 가운데가 2048 대신 약 2750이 된다고 알려 준다.
 - 위치: 구멍 (11, 9)–(11, 6), [신호 기판 가이드](03_signal_board_guide.md) 부품표.
 
-### 1.6 가변저항을 단 채로 I²C 스케치를 올리면 안 되는 이유
+### 1.7 가변저항을 단 채로 I²C 스케치를 올리면 안 되는 이유
 
 - `Wire.begin()`은 핀 18을 SDA로 잡고 LOW로 끌어내릴 수 있다. 그러면 와이퍼 출력과 핀 18이 맞붙는다.
 - 본 펌웨어(`mitt_dbw_v2`)는 가변저항 빌드에서 `Wire`를 시작하지 않는다. IMU는 `Wire1`(핀 17·16)이라 괜찮다.
@@ -100,7 +115,7 @@ AS5600 케이블을 그대로 쓴다. 단자 위치는 [신호 기판 가이드]
 | OUT (와이퍼) | `STRS` SDA | 핀 18 (A4) |
 | — | `STRS` SCL | 핀 19, **비움** |
 
-- R2가 잘려 있는지 확인한다(1.5).
+- R2가 잘려 있는지 확인한다(1.6).
 - 가변저항 축이 킹핀과 같이 돌고, 끝에서 끝까지 돌려도 가변저항이 자기 끝(0이나 4095)에 닿지 않아야 한다.
 
 ---
@@ -113,7 +128,8 @@ AS5600 케이블을 그대로 쓴다. 단자 위치는 [신호 기판 가이드]
 ### 0단계 — 준비
 
 - 바퀴를 띄우고(받침대), E-stop을 누른다. `calibration.md` §1.1: 바퀴는 땅에서 떼고, 조향 모터에는 전원이 없어야 한다.
-- 시리얼 포트는 한 번에 한 프로그램만 쓴다. micro-ROS agent, 시리얼 모니터, 아래 스크립트를 동시에 켜지 않는다.
+- 준비물: 곧은 자(1 m쯤), pyserial(`python3 -m pip install pyserial`), 끝각까지 새로 잴 때는 각도계(없으면 바퀴를 따라 선을 긋고 삼각법으로 잰다).
+- 시리얼 포트는 한 번에 한 프로그램만 쓴다. micro-ROS agent, 시리얼 모니터, 보정 도구를 동시에 켜지 않는다.
 
 ### 1단계 — `pot_check` 올리기
 
@@ -123,7 +139,7 @@ pio run -e pot_check -t upload      # 첫 시도가 실패하면 한 번 더
 pio device monitor                  # 115200
 ```
 
-기대 출력 (처음 몇 줄과 10 Hz로 나오는 줄의 형식. `raw` 줄의 숫자는 12/20 값을 넣은 예시이고, 막대 `[...]`는 줄임):
+기대 출력 (처음 몇 줄과 10 Hz로 나오는 줄의 형식. `raw` 줄의 숫자는 12/20 오전 값을 넣은 예시이고, 막대 `[...]`는 줄임):
 
 ```
 MRider pot_check -- steering potentiometer on pin 18 (A4)
@@ -138,106 +154,88 @@ raw 3505  V 2.825  noise   2  min 3230 max 3719  [...]
 - `min`/`max`는 켠 뒤 지금까지의 범위다. 끝에서 끝까지 돌리며 값이 끊김 없이 한 방향으로 변하는지 본다(`calibration.md` §1의 wrap 확인).
 - 줄 끝에 `RAIL`이 붙으면 0이나 4095 근처다. 4장을 본다.
 
-### 2단계 — 빠른 확인 (키)
+### 2단계 — 끝에서 끝까지 돌려 보기
 
-모니터 창에서 바퀴를 놓고 키를 누른다(엔터 없음). `c` 직진, `l` 왼쪽 끝, `r` 오른쪽 끝, `p` 계산 출력.
+- 모니터에서 바퀴를 왼쪽 끝부터 오른쪽 끝까지 천천히 돌린다. `raw`가 한 방향으로만 변하고 `RAIL`이 안 붙으면 통과다.
+- 통과하면 모니터를 닫는다(`Ctrl+C`). 다음 단계의 도구가 같은 포트를 쓴다.
+- 모니터의 `c`/`l`/`r`/`p` 키는 도구가 없을 때 쓰는 간이 기록이다. 그 순간의 값 하나만 기록하므로 상수로는 쓰지 않는다.
 
-12/20 값을 넣으면 `p`는 이렇게 나온다:
-
-```
-records: c0=3505  c_L=3719  c_R=3230   (-1 = not recorded)
-  c_L - c0 = 214, c0 - c_R = 275, lock to lock = 489 counts
-  k with the PLACEHOLDER end angles (15.52 / -20.46 deg) = 0.07358 deg/count
-  -> pot turns about 301 deg over the 12-bit range (expect 270..300)
-  WARN c0 outside 1816..2224: turn the pot body so the centre reads ~2048
-```
-
-- 키는 그 순간의 값 하나를 기록한다. 기록용 값은 3단계처럼 몇 초 동안의 중앙값으로 잰다.
-- 마지막 `WARN` 줄은 지금 마운트에서 늘 나온다(개발 기록 §6).
-
-### 3단계 — 끝 값 기록 (3초 중앙값)
-
-모니터를 닫고(`Ctrl+C`), 바퀴를 한 자리에 붙잡은 채 아래를 실행한다. 왼쪽 끝, 오른쪽 끝, 직진에서 한 번씩.
-끝은 **끝까지 힘줘 민 상태**로 잰다(연결부 유격 0.2–0.6°, 개발 기록 §4.3).
+### 3단계 — 보정 도구로 끝 값 기록
 
 ```bash
-python3 - 3 <<'EOF'      # pyserial 필요: python3 -m pip install pyserial
-import sys, re, time, statistics, serial
-sec = float(sys.argv[1]); s = serial.Serial('/dev/ttyACM0', 115200, timeout=0.2)
-t0 = time.time(); raw = []; volts = []
-rx = re.compile(r"raw\s+(\d+)\s+V\s+([\d.]+)\s+noise\s+(-?\d+)")
-while time.time() - t0 < sec:
-    m = rx.search(s.readline().decode(errors='ignore'))
-    if m: raw.append(int(m.group(1))); volts.append(float(m.group(2)))
-s.close()
-if raw: print(f"n={len(raw)} median raw {statistics.median(raw):.0f}  spread {max(raw)-min(raw)}  min {min(raw)} max {max(raw)}  V {statistics.median(volts):.3f}")
-else: print("no samples")
-EOF
+python3 firmware/bench/tools/steer_pot_calib.py --kingpin right \
+    --out-dir docs/03_validation/01_firmware/data/steer_pot
 ```
 
-기대 출력 (2026-12-20 왼쪽 끝):
+바퀴를 붙잡고 키를 누른다(엔터 없음). 키를 누른 뒤 **1초 동안 움직이지 않는다.** 그 1초의 중앙값이 기록된다.
 
-```
-n=32 median raw 3719  spread 2  min 3718 max 3720  V 2.997
-```
+| 순서 | 바퀴 | 키 |
+|---|---|---|
+| 1 | 왼쪽 끝까지 **힘줘 민 상태** | `l` |
+| 2 | 오른쪽 끝까지 힘줘 민 상태 | `r` |
+| 3 | 오른쪽 앞바퀴가 **차 몸체와 나란한** 직진 | `c` |
+| 4 | 저장 | `s` (JSON에 날짜, git 커밋, 값, 경고가 들어간다) |
+| 5 | 종료 | `q` (지우고 다시 하려면 `x`) |
 
-- `spread`가 12를 넘으면 바퀴가 움직인 것이다(보정 도구의 경고 기준). 다시 잰다.
-- `no samples`면 `pot_check`가 돌고 있지 않거나 다른 프로그램이 포트를 잡고 있다.
+- 화면에 `WARN spread … it moved`가 나오면 움직인 것이다. 그 키만 다시 누른다.
+- 끝을 힘줘 밀지 않으면 연결부 유격 때문에 0.2–0.6° 작게 나온다.
+- 끝각을 새로 쟀으면 `--theta-left 15.5 --theta-right -20.5`처럼 넣는다. 왼쪽이 +다.
+- 키 없이 한 자리만 재려면 `--seconds 3`을 붙인다. 중앙값과 퍼짐을 한 번 출력하고 끝난다.
 
-> [!NOTE]
-> 팀 PC에는 이 과정을 키 하나로 하는 보정 도구 `firmware/bench/tools/steer_pot_calib.py`가 있다. **아직 커밋되지 않았다.**
-> 쓸 수 있으면 `python3 firmware/bench/tools/steer_pot_calib.py --kingpin right`로 켜고 `c`/`l`/`r`(다음 1초의 중앙값), `s`(JSON 저장), `q`(종료)를 누른다.
-> 좌우 `k` 차이가 8 %를 넘으면 경고한다.
+> [!IMPORTANT]
+> 직진은 앞바퀴 **두 개에 자를 대서** 맞추지 않는다. 그 방법은 두 바퀴가 서로 나란한지만 보여 준다.
+> 2026-12-20에 이렇게 잡은 영점이 6° 틀렸다. 뒷바퀴와 차체 옆면을 따라 자를 대고 오른쪽 앞바퀴를 거기에 맞춘다.
 
-### 4단계 — `k` 계산과 점검
+### 4단계 — 계산 결과 점검
 
-세 값을 넣고 실행한다. 각도계로 잰 끝각이 있으면 `tL`, `tR`도 바꾼다(`calibration.md` §1.2).
+도구가 화면에 바로 계산해 준다. 값만 가지고 다시 계산하려면 Teensy 없이 이렇게 한다(순서는 `c0`, `c_L`, `c_R`).
 
 ```bash
-python3 - <<'EOF'
-cL, cR, c0 = 3719, 3230, 3505
-tL, tR = 15.52, -20.46
-k = (tL - tR) / (cL - cR)
-kl, kr = tL / (cL - c0), tR / (cR - c0)
-print(f"k {k:.5f} deg/count, pot {abs(k)*4096:.0f} deg full scale")
-print(f"fit c0 {cL - tL/k:.0f}, valid c0 {cR+1}..{cL-1}")
-print(f"k_left {kl:.4f} k_right {kr:.4f} diff {abs(kl-kr)/abs(k)*100:.1f} %")
-EOF
+python3 firmware/bench/tools/steer_pot_calib.py --compute 3503 3709 3223
 ```
 
-기대 출력 (2026-12-20 값):
+기대 출력 (지금 2호차 값):
 
 ```
-k 0.07358 deg/count, pot 301 deg full scale
-fit c0 3508, valid c0 3231..3718
-k_left 0.0725 k_right 0.0744 diff 2.6 %
+c0 3503  c_L 3709  c_R 3223   end angles L +15.52 / R -20.46 deg
+k 0.07403 deg/count   pot 303 deg over 0..4095
+c0 that fits the end angles 3499   valid c0 3224..3708
+k left 0.07534  k right 0.07307  differ 3.1 %
+angle at the locks with this c0: L +15.25  R -20.73 deg
+vehicle_config.h:
+  constexpr float kSteerPotDegPerCount = (15.52f - (-20.46f)) / (3709 - 3223);
+  constexpr uint16_t kSteerPotRawLeft = 3709;
+  constexpr uint16_t kSteerPotRawRight = 3223;
 ```
 
 | 점검 | 괜찮은 값 | 아니면 |
 |---|---|---|
-| `diff` (좌우 `k` 차이) | 8 % 이하 (보정 도구 경고 기준) | 끝 값을 다시 잰다. 12/19에는 20.2 %였고 오른쪽 끝 값이 틀렸다 |
-| `fit c0`와 손으로 맞춘 직진 | 몇 counts 차이 (12/20: 3 counts = 0.2°) | 직진 맞춤이나 끝각을 의심한다 |
+| `c0 that fits …`와 기록한 `c0` | 10 counts(0.7°) 안쪽 `[POLICY]` | **직진 맞춤부터 의심한다.** 3421처럼 80 counts 다르면 몸체 기준으로 다시 맞춘다 |
+| `differ` (좌우 `k` 차이) | 8 % 이하 | 직진을 대충 맞췄으면 크게 나온다(3421에서 66.8 %). 직진이 맞는데도 크면 끝 값을 다시 잰다 |
 | `c_L`, `c_R` | 40 < raw < 4055 | 가변저항 몸체를 돌려 다시 단다 |
+| `c_L − c_R` | 전과 비슷 (489 → 486) | 한쪽 끝까지 안 갔거나 연결부가 미끄러졌다 |
 
 ### 5단계 — 상수 고치기
 
-`firmware/mitt_dbw/include/config/vehicle_config.h`의 가변저항 블록:
+`firmware/mitt_dbw/include/config/vehicle_config.h`의 가변저항 블록에 도구가 출력한 세 줄을 넣는다:
 
 ```cpp
-constexpr float kSteerPotDegPerCount = (15.52f - (-20.46f)) / (3719 - 3230);
-constexpr uint16_t kSteerPotRawLeft = 3719;
-constexpr uint16_t kSteerPotRawRight = 3230;
+constexpr float kSteerPotDegPerCount = (15.52f - (-20.46f)) / (3709 - 3223);
+constexpr uint16_t kSteerPotRawLeft = 3709;
+constexpr uint16_t kSteerPotRawRight = 3223;
 ```
 
 - 세 줄의 숫자를 같이 바꾼다. `k` 식 안의 `c_L`, `c_R`와 아래 두 상수가 같아야 한다.
 - 바로 위 주석의 날짜, 측정값, 유효한 `c0` 범위도 고친다.
+- `c0`는 여기에 없다. 7단계의 영점 서비스가 Teensy에 저장한다.
+- 기록 파일 `config/calibration/steering.yaml`의 `c_left`, `c_right`, `k_deg_per_count`, 날짜, 펌웨어 커밋도 같이 고친다.
 - 호스트 테스트의 2호차 값도 바꾼다: `test/host/sim/vehicle_fixture.h`(`kPotC0`, `Vehicle2Pot`), `test/host/test_steer_pot.cpp`(끝각 기대값 등).
 
 ### 6단계 — 테스트, 커밋, 업로드
 
 ```bash
 cd firmware/mitt_dbw
-./test/host/run_host_tests.sh       # 마지막 줄: host tests: all 9 files passed (firmware/imu는 10)
+./test/host/run_host_tests.sh       # 마지막 줄: host tests: all 12 files passed
 git commit ...                      # 측정 기록에 해시를 적으므로 업로드 전에 커밋한다
 pio run -e mitt_dbw_v2 -t upload    # 2호차 빌드. 첫 시도가 실패하면 한 번 더
 ```
@@ -264,7 +262,8 @@ ros2 service list                   # /mitt/dbw/zero_steering 이 보여야 한�
 ```
 
 1. E-stop을 **누른 채** 둔다. SwC는 KILL(위).
-2. 바퀴를 손으로 똑바로 맞춘다(앞바퀴 두 개에 곧은 자를 댄다, `calibration.md` §1.1). 손을 뗀다.
+2. 바퀴를 손으로 똑바로 맞춘다. 3단계와 같이 **오른쪽 앞바퀴를 차 몸체와 나란히** 한다. 손을 뗀다.
+   (원본 `calibration.md` §1.1은 앞바퀴 두 개에 곧은 자를 대라고 한다. 2호차에서는 그 방법이 6° 틀렸다.)
 3. 호출한다.
 
 ```bash
@@ -288,13 +287,15 @@ ros2 topic echo /mitt/dbw/status --field steering_angle    # 라디안
 ros2 topic echo /mitt/dbw/status --field faults
 ```
 
-| 위치 | 기대값 (`k (c − c0)`) | 12/20 예 |
+| 위치 | 기대값 (`k (c − c0)`) | 지금 2호차 (`c0` 3503) |
 |---|---|---|
-| 직진 | 0 | 0.000 rad (0.00°) |
-| 왼쪽 끝 (민 상태) | `k (c_L − c0)` | +15.89° 예상, +15.60° (0.272 rad) 측정 |
-| 오른쪽 끝 (민 상태) | `k (c_R − c0)` | −20.09° 예상, −20.09° (−0.351 rad) 측정 |
+| 직진 | 0 | 0.00° |
+| 왼쪽 끝 (민 상태) | `k (c_L − c0)` | +15.25° (0.266 rad) |
+| 오른쪽 끝 (민 상태) | `k (c_R − c0)` | −20.73° (−0.362 rad) |
 
-- `faults`가 홀수면 `FAULT_ENCODER`(1)가 켜진 것이다. 스윕 내내 짝수여야 한다.
+- `faults`가 홀수면 `FAULT_ENCODER`(1)가 켜진 것이다. 스윕 내내 짝수여야 한다. 명령이 없을 때 뜨는 2(`FAULT_SETPOINT_STALE`)는 괜찮다.
+- **바닥에서 한 번 더 본다.** 조향 0으로 3 m쯤 천천히 직진시켜 옆으로 얼마나 흐르는지 잰다. 2.73 m에서 3–4 cm면 1° 안쪽이다.
+  영점을 자로만 맞췄을 때 못 잡는 오차가 여기서 드러난다.
 - 결과는 [검증 문서](../../03_validation/01_firmware/04_steer_pot.md)의 표에 날짜, 펌웨어 커밋과 함께 적는다.
 
 ---
@@ -306,7 +307,7 @@ ros2 topic echo /mitt/dbw/status --field faults
 | 증상 | 원인 | 할 일 |
 |---|---|---|
 | 줄 끝에 `RAIL`, raw가 0 또는 4095 근처 | OUT 선 빠짐, VCC·GND 바뀜, 단선 | 2장 배선표대로 다시 확인 |
-| 가운데가 약 2750, 값이 위로 몰림 | R2가 남아 있음 | R2를 자른다(1.5) |
+| 가운데가 약 2750, 값이 위로 몰림 | R2가 남아 있음 | R2를 자른다(1.6) |
 | 손을 뗐는데 `noise`가 계속 4를 넘음 | GND 접촉, 케이블 흔들림 | 단자 나사, 커넥터를 다시 조인다 |
 | 끝에서 끝까지 돌리는데 값이 튀거나 되돌아감 | 가변저항이 자기 끝에 닿음, 연결부 미끄러짐 | 마운트를 다시 잡는다 |
 | 업로드·모니터·스크립트가 포트를 못 엶 | 다른 프로그램이 포트를 씀 | agent, 모니터, 스크립트 중 하나만 켠다 |
@@ -330,6 +331,9 @@ ros2 topic echo /mitt/dbw/status --field faults
 | 증상 | 원인 | 할 일 |
 |---|---|---|
 | 직진인데 각도가 몇 도 (12/20: +3.0°) | 저장된 `c0`가 옛 값 | 7단계(영점)만 다시 |
-| 끝에서만 `FAULT_ENCODER` (12/20: 왼쪽 끝 +21°) | 끝 값이 바뀜, 또는 원인 미확인 | 그 자리에서 `pot_check` raw와 `c_L`/`c_R`를 비교한다. 다르면 3단계부터 |
+| 끝에서만 `FAULT_ENCODER` (12/20: 왼쪽 끝 +21°) | 끝 값이 바뀜(마운트가 움직임), 또는 원인 미확인 | 그 자리에서 `pot_check` raw와 `c_L`/`c_R`를 비교한다. 다르면 3단계부터 |
+| 주행 중 `faults` 1로 ESTOP, 곧 0으로 돌아옴 (12/21에 한 번) | 짧은 나쁜 샘플. 원인 미확인 | SwC KILL → MANUAL로 재허가한다. 되풀이되면 와이퍼 선과 마운트를 보고, bag을 켜고 다시 달린다 |
+| SwC를 올려도 arm이 안 되고 `faults` 1 | `angle_ok`가 꺼져 있음 | 바퀴를 가운데로 돌려 본다. 그대로면 재부팅, 그래도면 `pot_check`로 배선 확인 |
+| 직진 명령인데 차가 한쪽으로 휨 | 영점이 틀림 | 7단계를 몸체 기준으로 다시 |
 | `ros2 service call`이 `waiting for service to become available...`에서 멈춤 | `ROS_LOCALHOST_ONLY=1`, 도메인이 12가 아님, agent 꺼짐 | 7단계의 터미널 2 설정을 다시 한다 |
 | `/mitt/dbw/status`가 안 보임 | 위와 같음 | 위와 같음 |

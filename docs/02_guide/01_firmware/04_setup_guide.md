@@ -10,7 +10,7 @@
   이 문서는 버전 값을 반복하지 않는다.
 - **원본:** `docs/build/04-firmware.md` §4.2(PlatformIO, micro-ROS agent), `docs/build/05-software.md` §5.2(ROS 2 패키지)·§5.4(agent).
   원본은 Ubuntu PC를 가정한다. 팀은 Windows + WSL2를 쓰므로 1·2단계(WSL, usbipd)와 6단계(udev 규칙)를 더했다(15절).
-- **마지막 확인:** 2026-11-27, 브랜치 `firmware/steering`
+- **마지막 확인:** 2026-11-27, 브랜치 `firmware/steering`. 11단계의 env 이름과 도메인은 2026-12-21에 최종 펌웨어(`96db352`)에 맞췄다
 - **경로 표기:** 저장소 안 경로는 저장소 루트 기준이다. `~/uros_ws`, `~/.platformio`처럼 저장소 밖 경로는 공식 문서나
   도구의 기본 설치 위치이며, 그때마다 출처를 적었다.
 
@@ -340,11 +340,11 @@ cd ros2_ws && source /opt/ros/humble/setup.bash && colcon build --packages-selec
 ```bash
 cd firmware/mitt_dbw && ./test/host/run_host_tests.sh
 ```
-- 기대: `N passed, 0 failed`
+- 기대: 마지막 줄이 `host tests: all 12 files passed`
 
 **(3) `uros_echo` + agent**
 1. 시리얼 모니터가 켜져 있으면 끈다. 포트는 한 번에 한 프로그램만 쓸 수 있다.
-2. 업로드 (`firmware/mitt_dbw`에서): `pio run -e uros_echo -t upload` (첫 시도가 실패하면 한 번 더)
+2. 업로드 (`firmware/mitt_dbw`에서): `pio run -e uros_echo_v2 -t upload` (첫 시도가 실패하면 한 번 더)
 3. **터미널 A — agent** (켜 둔다)
    ```bash
    source /opt/ros/humble/setup.bash && source ~/uros_ws/install/local_setup.bash
@@ -353,10 +353,11 @@ cd firmware/mitt_dbw && ./test/host/run_host_tests.sh
    - 기대: `session established`
 4. **터미널 B — 확인** (저장소 루트에서)
    ```bash
-   source /opt/ros/humble/setup.bash && source ros2_ws/install/setup.bash
+   MITT_VEHICLE=2 source ros2_ws/setup_env.sh && export ROS_LOCALHOST_ONLY=0
    ros2 topic hz /mitt/dbw/status
    ```
    - 기대: 약 50 Hz
+   - 펌웨어는 ROS 도메인 12(10 + 차량 번호)에서 말한다. 첫 줄을 빠뜨리면 토픽이 안 보인다.
 5. 끝나면 agent를 `Ctrl+C`로 끈다. 다음에 업로드할 때 포트를 비워 두기 위해서다.
 
 다음은 [Teensy 가이드](01_teensy_guide.md) §7.3(Stage 0)부터 단계별로 진행한다.

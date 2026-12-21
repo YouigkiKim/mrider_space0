@@ -134,6 +134,9 @@ ros2 topic echo --once /mitt/dbw/command --qos-reliability best_effort   # steer
 
 Teensy를 USB로 연결하고 RC 송신기를 켠다. **SwC를 KILL(ESTOP)에 둔다.** 펌웨어는 ESTOP-NEUTRAL에서만 micro-ROS 세션을 만든다.
 
+> [!TIP]
+> 저장한 지도에서 자율주행만 하려면 [시연 가이드](02_demo_run_guide.md)를 따라 한다. 켜기 전 점검, USB 붙이기, 끊겼을 때 되살리기까지 순서대로 있다.
+
 ### 5.1 한 명령으로: `mitt_real.sh` (권장)
 
 `ros2_ws/tools/real_car/mitt_real.sh`가 역할마다 터미널 하나씩, 앞 역할을 기다리며 순서대로 띄운다(이유는
@@ -161,7 +164,7 @@ MITT_DRY_RUN=1 ros2_ws/tools/real_car/mitt_real.sh demo     # 실행하지 않�
 1. `demo`(또는 `up`)를 실행한다. agent가 Teensy와 붙으면 2–7번이 차례로 뜬다. 각 칸은 기다리는 토픽을 출력한다.
 2. AMCL이면 RViz에서 **2D Pose Estimate**로 차의 위치·방향을 준다. 그 전에는 map 프레임에 아무것도 그려지지 않는다.
 3. RViz 오른쪽 위 오버레이에 지도 이름과 AMCL 퍼짐(SPREAD)이 작아졌는지 본다. 왼쪽 위 오버레이가 `LINK OK`인지 본다.
-4. SwC를 가운데(AUTONOMOUS)로 올린다. 오버레이 배경이 AUTONOMOUS 색으로 바뀐다.
+4. 6번 `limits` 칸이 `Ready`를 찍은 것을 확인하고(속도 상한을 읽어 확인했다는 뜻), SwC를 MANUAL을 거쳐 AUTO로 올린다. 오버레이 배경이 AUTONOMOUS 색으로 바뀐다.
 5. RViz **Nav2 Goal**로 목표를 준다. 차 앞쪽으로 **3 m 넘게** 떨어진 곳에 둔다(최소 회전반경 2.26 m, 가깝거나 옆이면 경로가 안 나온다).
 
 RViz 오버레이(`mitt_overlay.py`, `rviz_2d_overlay_plugins` 필요: `sudo apt install ros-humble-rviz-2d-overlay-plugins`):
@@ -275,5 +278,9 @@ ros2 run tf2_ros tf2_echo odom base_link               # 차를 손으로 밀면
 | 서 있는 차에서 스틱을 오른쪽으로 밀었는데 바퀴가 왼쪽으로 감 | joy가 스틱 가운데에서 `v = -0.0`을 보내 `atan(ωL/v)` 부호가 뒤집힘 | `zero_sign_filter`가 `twist_mux.launch.py`에 들어 있어야 한다(`dc6c1cb` 뒤 빌드). `ros2 node list`에 `/zero_sign_filter` 확인 |
 | 라이다 노드가 바로 죽음, 로그에 scan mode 빈 값·`std::bad_array_new_length` | apt `rplidar_node`가 이 A1과 맞지 않음 | `ros2_ws/src/rplidar_ros`를 소스로 받아 `colcon build`한다(git 무시). 설치하면 apt를 가린다 |
 | `nav2` 칸이 `/map`을 계속 기다림 | map_server의 `/map`은 transient_local로 한 번만 나온다. `loc`가 안 떴거나 지도 경로가 틀림 | 4번 칸 로그와 `MAP` 경로(절대경로 `.yaml`). `9f7dbce` 전 스크립트는 QoS가 달라 영원히 기다렸다 |
+| AUTO가 **약 30초마다** ESTOP으로 떨어짐, `faults` 2 | WSL 시스템 시계가 뒤로 뛰어 명령이 1.5초 멈춤 | `clock_check.py`로 확인 → `sudo systemctl disable --now systemd-timesyncd` ([시연 가이드](02_demo_run_guide.md) 1장) |
+| Teensy와 라이다가 **동시에** 사라짐, `usbipd list`는 `Shared` | Windows Wi-Fi가 다른 망으로 바뀜 | USB를 다시 붙이고 스택을 다시 켠다([시연 가이드](02_demo_run_guide.md) 4.2) |
+| `limits` 칸이 `DO NOT drive in AUTO` | Nav2가 속도 상한을 받지 않음 | 그 칸에서 `mitt_real.sh limits`를 다시. `Ready`가 나오기 전에는 AUTO로 올리지 않는다 |
+| 게임패드가 보이는데 joy가 못 읽음 | `/dev/input/event*` 권한 없음 | `sudo chmod a+rw /dev/input/event0`(번호는 `ls -l /dev/input/by-id`로 확인) |
 | 오버레이가 `LINK LOST`, agent 칸에 세션 끊김 | 노트북 부하·노드 출입으로 micro-ROS 세션이 끊김 | SwC를 KILL로 내려 세션을 다시 만든다. 펌웨어 `5475088` 이상인지 확인. bag·다른 세션을 줄인다 |
 | Nav2 goal이 바로 실패 | goal이 가깝거나(약 3 m 안) 옆, 또는 "Starting point in lethal space" | goal을 앞쪽 멀리. AMCL 위치(2D Pose Estimate)를 다시 준다 |

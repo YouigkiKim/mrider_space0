@@ -1,7 +1,7 @@
 // tune_bench.cpp -- vehicle 2, wheels off the floor: measure u_static, then tune the steering and
 // drive loops with gains changed over USB serial (no reflash, no ROS topic).
 //
-//   pio run -e tune_bench -t upload        then  firmware/bench/tools/tune.py
+//   pio run -e tune_bench -t upload        then  docs/01_development/01_firmware/09_pid_tunning/tools/tune.py
 //
 // WHAT IT IS
 //   The firmware's two loops (firmware/mitt_dbw core/control steer_control.cpp, drive_control.cpp)

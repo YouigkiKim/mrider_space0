@@ -127,7 +127,7 @@ PC: WSL2 Ubuntu 22.04, ROS 2 Humble, hardware_interface 2.54.4, ackermann_steeri
 | 2026-12-20 | `ros/real-car` `f5e7f7c`, 펌웨어 `96db352` | 데모 흐름 1.4 (지하, `maps/demo_20261220`, 역할을 손으로 순서대로) | AMCL (5.65, 0.02) → goal (14.27, 2.19), 약 9 m 도달. 끝에 약 1.9 m 후진, 회전 중 faults 4 잠깐. Teensy 전원 약 20 s 끊김 1회(17:49:28), status 250 ms 끊김 1회 | ✅ (사고 2건 미해결) |
 | 2026-12-20 | `ros/real-car` `a5ee589` | `mitt_real.sh demo`/`up`/`map`/`overlay` 건식 실행 | 명령 출력 정상, `demo`의 렌더링된 배치 9칸 모두 `MAP` 포함 | ✅ |
 | 2026-12-20 | `ros/real-car` `a5ee589` | 오버레이 (가짜 status 50 Hz AUTONOMOUS·limit, 가짜 `/map`·`/amcl_pose`) | `LINK OK 50 Hz / AUTONOMOUS / limit`, 지도 크기 21.4 × 15.4 m, AMCL 포즈·퍼짐 표시. status 전·멈춘 2 s 뒤 `LINK LOST`. rviz2 프로파일 플러그인 오류 없음 | ✅ |
-| — | — | `mitt_real.sh demo` 한 명령으로 실차 | 아직 안 함 | ⏳ |
+| 2026-12-21 | `main` `ac23224`(+`limits` 확인 수정), 펌웨어 `96db352` | `mitt_demo.sh` 한 명령으로 실차 자율주행 | AUTO 3구간 21 / 71 / 533 s. 마지막은 조향각 고장으로 ESTOP ([기록](02_demo_runs_20261221.md)) | ✅ (고장 1건 원인 미확인) |
 
 생명주기 테스트가 확인한 것(가짜 Teensy, 200 Hz best-effort):
 

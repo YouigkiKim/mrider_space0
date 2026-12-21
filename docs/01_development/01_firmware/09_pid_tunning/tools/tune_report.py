@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tune_report.py -- step and speed metrics from a tune.py telemetry.csv.
 
-    python3 firmware/bench/tools/tune_report.py OUT/telemetry.csv [--since EPOCH|-SECONDS] [--plot PNG]
+    python3 docs/01_development/01_firmware/09_pid_tunning/tools/tune_report.py OUT/telemetry.csv [--since EPOCH|-SECONDS] [--plot PNG]
 
 Steering (modes 1 hold, 2 square): one row per target change: the step, the rise time (10-90 %
 of the step), the overshoot past the target, the final error (mean of the last 0.15 s) and the

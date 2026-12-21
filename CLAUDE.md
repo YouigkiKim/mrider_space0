@@ -16,11 +16,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - 이 클론은 팀 저장소를 fork해 받은 것이다: `origin` = **팀 저장소**(`YouigkiKim/mrider_space0`, 우리 작업을 push하는 곳),
     `upstream` = **교수님 저장소**(`jrkwon/mrider`, 읽기 전용 — push 차단 권장: `git remote set-url --push upstream no_push`).
   - `main` = **팀 통합 브랜치**로, 교수님 원본과 다르다. 검증이 끝난 기능 브랜치를 PR로 합친다.
-  - 작업은 기능 브랜치를 앞 단계 위에 쌓는다: `firmware/sensing`(Stage 0) → `firmware/steering`(Stage 1) → …
+  - 작업은 `main`에서 기능 브랜치를 만들어 하고 PR로 합친다. 시연에 쓴 최종 펌웨어는 `96db352`(2026-12-21, `main`에 있음).
   - 교수님 업데이트는 **pull만** 받는다: `git switch main && git pull upstream main && git push origin main`.
   - 기능 브랜치는 `git push origin <브랜치>`로 올린다.
     충돌은 그 부분만 정리하고, push한 `main`은 다시 쓰지 않는다(`rebase`, `push --force` 금지).
-  - push와 PR 생성은 사용자가 직접 한다(이 환경에는 GitHub 인증과 `gh`가 없다).
+  - 기능 브랜치 push와 PR 생성은 사용자가 요청하면 Claude가 한다(`gh` 인증, 2026-12-20). 요청 없이는 하지 않는다.
+    `main` push, `upstream` 동기화, PR 머지는 사용자가 직접 한다.
   - `main`에 push하면 교수님 저장소에서 따라온 GitHub Actions(문서 배포 등)가 팀 저장소에서 돌아 실패 메일이 갈 수 있다.
 - **설계·절차의 원본:** `docs/design/`(ADR, `dbw.md`, `safety.md`, `calibration.md`, `software.md`),
   `docs/build/`(단계별 절차, 특히 `04-firmware.md` 핀 표·Stage 0–2), `docs/course/`(수업·merge 일정).
@@ -56,12 +57,19 @@ ros2 launch mitt_navigation slam.launch.py         # 또는 localization.launch.
 ros2 launch mitt_control teleop.launch.py
 ```
 
+실차(2호차, 도메인 12). 순서와 안전은 `docs/02_guide/06_ros_stack/`의 두 가이드를 따른다.
+```bash
+ros2_ws/tools/real_car/mitt_demo.sh                # 저장한 지도로 자율주행 스택 전체 (tmux)
+ros2_ws/tools/real_car/mitt_real.sh help           # 역할 하나씩 (agent, stack, map, nav, limits, …)
+python3 ros2_ws/tools/real_car/clock_check.py 70   # 노트북 시계가 뛰는지. 뛰면 AUTO가 ESTOP으로 떨어진다
+```
+
 ### 펌웨어 (Teensy 4.1, PlatformIO)
 ```bash
 # firmware/mitt_dbw — 본 펌웨어
 ./scripts/build_microros_lib.sh    # 새 PC에서 처음, 또는 ros2_ws/src/mitt_msgs 변경 시 (Docker, ~5분). lib/는 git 무시
 ./test/host/run_host_tests.sh      # 판단 코드 PC 단위 테스트 (g++)
-pio run -e mitt_dbw                # 빌드 / -t upload 로 업로드
+pio run -e mitt_dbw_v2             # 2호차 빌드 / -t upload 로 업로드 (사용자 허락을 받고)
 # firmware/bench — 배선 단계별 검증 스케치 (스케치 하나 = env 하나). CI가 이 프로젝트 전체를 teensy@6.0.0으로 빌드
 pio run -e i2c_scan -t upload && pio device monitor
 ```
@@ -73,8 +81,8 @@ pio run -e i2c_scan -t upload && pio device monitor
 
 - **DBW 데이터 경로:** 노트북(ROS 2) ↔ micro-ROS agent ↔ USB ↔ Teensy 4.1.
   - 노트북 → Teensy: `/mitt/dbw/command` (`mitt_msgs/DbwCommand`). Teensy → 노트북: `/mitt/dbw/status` (`DbwStatus`).
-  - Teensy가 200 Hz 조향 위치 루프를 돌리고 서보 PWM(핀 2·3) → 신호 MUX → MDDS30(RC1 조향, RC2 구동)으로 낸다.
-  - 센서는 AS5600 조향 절대각(I²C 18·19), 구동 엔코더 Hall 래치(QDC 0·1), IMU BNO085(두 번째 I²C `Wire1`,
+  - Teensy가 208 Hz(틱 4.8 ms)로 조향 위치 루프와 구동 속도 루프를 돌리고 서보 PWM(핀 2·3) → 신호 MUX → MDDS30(RC1 조향, RC2 구동)으로 낸다.
+  - 센서는 조향 절대각(원본 AS5600 I²C 18·19, **2호차는 핀 18 가변저항**), 구동 엔코더 Hall 래치(QDC 0·1), IMU BNO085(두 번째 I²C `Wire1`,
     SDA1 17·SCL1 16 — 2026-11-16 원본 결정, `docs/design/sensors.md` §3). IMU 읽기는 조향 루프를 늦추면 안 된다.
 - **안전은 겹으로 되어 있다** (`docs/design/safety.md`):
   - 하드웨어가 멈춘다: E-stop, 릴레이 MUX(기본 STOCK), 신호 MUX(Layer B).
@@ -82,17 +90,19 @@ pio run -e i2c_scan -t upload && pio device monitor
 - **`mitt_msgs`는 두 곳에서 쓰인다:** ROS 워크스페이스, 그리고 펌웨어 micro-ROS 라이브러리(빌드할 때 넣음).
   메시지를 바꾸면 `colcon build`와 `build_microros_lib.sh`를 둘 다 다시 실행한다.
 - **ROS 2 패키지(`ros2_ws/src/mitt_*`):** description(URDF), sim(Gazebo), control(ros2_control·teleop),
-  localization(EKF), navigation(slam_toolbox·Nav2), bringup(launch), msgs.
+  localization(EKF), navigation(slam_toolbox·Nav2), bringup(launch), msgs,
+  hardware(실차 ros2_control 플러그인: 바퀴·조향 관절 명령 ↔ `/mitt/dbw/command`·`/status`).
   ADR-SW4: 시뮬레이터와 실차는 같은 스택을 쓰고 **ros2_control 하드웨어 플러그인만** 다르다.
 - **펌웨어 구조 (`firmware/mitt_dbw`):**
-  - `include/mitt_config.h`에 모든 수치. 태그 `[FROZEN]/[SPEC]/[MEASURE]/[POLICY]/[TUNE]`로 출처를 표시한다.
-  - **판단 코드**(Arduino 무의존, `test/host`에서 테스트)와 **핀 코드**(`hal.*`)를 분리한다.
-  - `loop()` 안의 200 Hz 폴링 루프로 돈다. 워치독(250 ms)은 한 바퀴를 끝낸 뒤에만 먹인다(타이머 인터럽트 금지).
+  - `include/config/mitt_config.h`에 모든 수치, 차량마다 다른 값은 `vehicle_config.h`. 태그 `[FROZEN]/[SPEC]/[MEASURE]/[POLICY]/[TUNE]`로 출처를 표시한다.
+  - **판단 코드**(Arduino 무의존, `test/host`에서 테스트)(`core/`)와 **핀 코드**(`hal/`)를 분리한다. 구조는 `docs/01_development/01_firmware/06_firmware_code_structure.md`.
+  - `loop()` 안의 208 Hz 폴링 루프로 돈다. 워치독(250 ms)은 한 바퀴를 끝낸 뒤에만 먹인다(타이머 인터럽트 금지).
   - **루프는 절대 기다리지 않는다:** 퍼블리시는 best-effort. `micro_ros_arduino`의 `arduino_transport_open()`은 Teensy에서
     `Serial.begin()`이 최대 2초 막히므로 즉시 반환하도록 재정의했다.
   - 버전 고정: `teensy@6.0.0`, `micro_ros_arduino v2.0.8-humble`(빌더 이미지 digest 고정).
-  - 펌웨어는 **단계마다 기능을 하나씩** 늘린다(현재 Stage 0 센싱). 다음 단계 코드(조향 루프·구동)는 저장소 밖
-    `../mrider-wip/`, 이전 전체 버전은 루트의 `mitt_dbw_firmware.patch`(커밋 안 함)에 참고용으로 있다.
+  - 센싱, 재허가, 조향·구동 폐루프, 자율 명령, IMU가 모두 들어 있다(`96db352`). ROS 파라미터(게인 변경)와 진단 토픽은 없다.
+  - 현재 상태·남은 문제: `docs/01_development/01_firmware/01_firmware_development.md` 1.1절·10.1절.
+    루트의 `mitt_dbw_firmware.patch`(커밋 안 함)는 옛 버전 참고용이다.
 - **수업 도구:** `scripts/lab*.py`, `lab.sh`. 학생 번들에는 채점기(`lab_grading.py`)가 들어가면 안 된다(`check_lab_modules.py`가 검사).
 
 ## 커밋
@@ -100,8 +110,7 @@ pio run -e i2c_scan -t upload && pio device monitor
 - 한 커밋에 검증이 끝난 기능 하나를 담고, 메시지에 무엇을·왜·어떻게 검증했는지 적는다.
 - AI 도구를 쓴 경우 메시지에 밝힌다(`docs/course/syllabus.md`).
 - 측정 기록에는 그때의 펌웨어 커밋 해시를 적는다(`docs/build/06-bench-test.md`). 그래서 측정 전에 커밋한다.
-- 커밋하지 않는 것: 빌드 산출물(`firmware/.gitignore`), `BUILD_TEENSY.md`, `mitt_dbw_firmware.patch`, 해당 단계가 아닌
-  bench 스케치(`ibus_monitor`, `estop_relay_check`, `pwm_effort_check`는 그 단계에서 커밋).
+- 커밋하지 않는 것: 빌드 산출물(`firmware/.gitignore`), `BUILD_TEENSY.md`, `mitt_dbw_firmware.patch`, bag, 지도 실패본.
 
 ## 문서화 가이드
 
@@ -114,16 +123,11 @@ pio run -e i2c_scan -t upload && pio device monitor
 ```
 docs/
 ├── 01_development/      개발 기록 — 무엇을, 왜 이렇게 만들었나
-│   ├── 01_firmware/
-│   ├── 02_power_wire/
-│   └── 03_relay_board/
 ├── 02_guide/            가이드 — 개념과 사용법, 어떻게 하나
-│   ├── 01_firmware/
-│   ├── 02_power_wire/
-│   └── 03_relay_board/
 └── 03_validation/       검증 — 확인 방법과 결과
-    ├── 01_firmware/
-    └── 03_relay_board/
+    (세 폴더 아래에 같은 번호의 주제 폴더를 필요한 만큼 둔다)
+    01_firmware/  02_power_wire/  03_relay_board/  04_simulation/
+    05_sensors/   06_ros_stack/   07_hw_architecture/ (검증은 07_acceptance_gates/)
 ```
 
 | 폴더 | 읽는 사람 | 넣을 내용 | 넣지 않을 내용 |
@@ -132,23 +136,17 @@ docs/
 | `02_guide/` | 처음 배우는 사람 | 개념("왜"), 단계별 방법("어떻게": 명령, 기대 출력, 막혔을 때), 그림, 명령어 설명 | 실험 기록, 측정 결과 |
 | `03_validation/` | 검토자, merge 데모 | **간단한 검증 방법**, 통과 기준, 결과 기록표(측정값, 날짜, 펌웨어 커밋 해시) | 긴 설명(가이드로 링크) |
 
-- **주제 폴더:** `01_firmware`는 Teensy 펌웨어, bench 스케치, micro-ROS, 신호 기판(벤치를 옮긴 Teensy 소켓 기판)을 다룬다. `02_power_wire`는 전원 레일, 하네스, E-stop·릴레이, 신호 배선을 다룬다. `03_relay_board`는 릴레이 MUX 코일 구동 기판(GA6, 전원 박스)을 다룬다.
-- 새 주제가 생기면 다음 번호(`03_…`)로 세 폴더에 필요한 만큼 만든다. 빈 폴더에는 `.gitkeep`을 둔다.
-- 현재 문서
-  - `01_development/01_firmware/01_firmware_development.md` — 펌웨어 구조와 개발 기록
-  - `01_development/01_firmware/02_steering_design.md` — 조향 펌웨어 설계 (1차 RC 조향 → 2차 컴퓨터 조향), 결정 대기 항목
-  - `01_development/01_firmware/03_signal_board_design.md` — 신호 기판(Teensy 소켓 만능기판) 설계, 원본과 다른 점
-  - `01_development/03_relay_board/01_relay_board_design.md` — 릴레이 구동 기판 설계, 원칙의 이유, 원본과 다른 점
-  - `02_guide/01_firmware/01_teensy_guide.md` — Teensy 개념과 단계별 bring-up 방법
-  - `02_guide/01_firmware/02_rc_receiver_guide.md` — RC 수신기(FS-iA6B) 핀 구조, 연결, 바인딩, `ibus_monitor`
-  - `02_guide/01_firmware/03_signal_board_guide.md` — 신호 기판 납땜 순서 (배치도는 원본 생성기 데이터로 생성)
-  - `02_guide/01_firmware/04_setup_guide.md` — 새 PC 개발 환경 설정: WSL2·usbipd, PlatformIO·udev, ROS 2·micro-ROS agent, Docker·micro-ROS 라이브러리, 설치 확인
-  - `02_guide/02_power_wire/01_system_wiring_guide.md` — 전체 배선 연결도: 두 기판·MDDS30의 단자·헤더와 기판 밖 선이 핀마다 어디로 가는지, 잇지 않는 핀, 배선 순서
-  - `02_guide/03_relay_board/01_relay_board_guide.md` — 릴레이 구동 기판 회로도·배치도, 단계별 납땜과 검사, 신호 기판 연결
-  - `03_validation/01_firmware/test_bench.md` — Stage 0 테스트 벤치 검증 방법과 결과
-  - `03_validation/01_firmware/02_steering_bench.md` — 조향 단계 벤치 검증 방법과 결과 (i-BUS 대기 전압, 수신)
-  - `03_validation/01_firmware/03_signal_board.md` — 신호 기판 단락·도통·전압 검사와 결과
-  - `03_validation/03_relay_board/01_relay_board.md` — 릴레이 구동 기판 단계별 검사, 코일 구동·E-stop 감지 확인과 결과
+- **주제 폴더:**
+  - `01_firmware`: Teensy 펌웨어, bench 스케치, micro-ROS, 신호 기판(벤치를 옮긴 Teensy 소켓 기판), 펌웨어 벤치 도구
+  - `02_power_wire`: 전원 레일, 하네스, E-stop·릴레이, 신호 배선
+  - `03_relay_board`: 릴레이 MUX 코일 구동 기판(GA6, 전원 박스)
+  - `04_simulation`: 디지털 트윈과 sim-vs-real 비교(시뮬레이션 팀)
+  - `05_sensors`: 라이다·카메라 bring-up
+  - `06_ros_stack`: 노트북 ROS 실차 스택(`mitt_hardware`, 실차 launch, 노트북 보정 파일)
+  - `07_hw_architecture`: 01–03을 합친 통합 회로(블록 구성, 전원·명령·모터 전류 흐름, 권한 순서, 구현 상태)
+  - `03_validation/07_acceptance_gates`: 과목 관문(Gate 1–10) 측정 기록과 분석 도구
+- 새 주제가 생기면 다음 번호로 세 폴더에 필요한 만큼 만든다. 빈 폴더에는 `.gitkeep`을 둔다.
+- 문서 목록은 여기서 관리하지 않는다. 폴더를 보면 된다.
 
 ### 작성 규칙
 
