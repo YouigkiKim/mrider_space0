@@ -412,14 +412,14 @@ scratch에서 만든 참조 구현(테스트 27개 통과)을 옮긴 뒤, 가짜
 
 ## 다음 단계
 
-1. **데모 전:** 데모 장소를 `mitt_real.sh up`(SLAM)으로 맵핑하고 `savemap <이름>`으로 저장 → `up maps/<이름>.yaml`로 처음부터 끝까지 리허설.
-   노트북 부하를 줄인다(bag 끔, 다른 세션 닫기). 링크 수정(`5475088`, ping 10회)이 전체 스택 부하에서도 버티는지 본다.
-2. **데모 뒤:**
-   - pot → 자전거각 대응 보정(1층 bag 대비 자이로), 조향 영점 약 +0.3°(c0 약 3507)
-   - IMU 재초기화 원인
-   - `meters_per_tick` rollout 기록(`config/calibration/odom.yaml`은 아직 자리표시값, `source: placeholder`)
-   - 넓은 공간 SLAM: 오도메트리를 더 믿는 slam_toolbox 파라미터
-   - "Starting point in lethal space" 원인
+(2026-12-21 시연 뒤)
+
+- 각도계로 조향 끝각을 재서 pot → 자전거각 대응을 다시 맞춘다. 조향 영점 약 +0.3°(c0 약 3507)도 함께
+- `meters_per_tick`에 rollout 실측 0.017884를 넣을지 정한다(지금 0.643/36 = 0.017861, 차이 0.13 %, [관문 기록](../../03_validation/07_acceptance_gates/01_vehicle2_gates.md) C-1).
+  넣는다면 펌웨어 `kMetersPerTick`과 `config/calibration/odom.yaml`을 같은 커밋으로 바꾼다
+- 지하 run 2의 5.56 s 끊김과 IMU 재초기화의 원인
+- 넓은 공간 SLAM: 오도메트리를 더 믿는 slam_toolbox 파라미터
+- "Starting point in lethal space" 원인
 
 ## 알려진 문제와 미결 항목
 
@@ -427,7 +427,7 @@ scratch에서 만든 참조 구현(테스트 27개 통과)을 옮긴 뒤, 가짜
 |---|---|---|
 | 펌웨어 명령 구독 | `firmware/steer-drive`(조향·구동 폐루프)가 `/mitt/dbw/command`를 따른다. 지하 리허설에서 Nav2 goal 도달 | 완료 |
 | 부호 | `drive_ticks`와 IMU yaw 부호는 손으로 밀기와 SLAM·Nav2 주행에서 맞았다. IMU 장착 roll 약 7°는 보정하지 않음 | calibration.md §5 |
-| `meters_per_tick` | 아직 자리표시값 0.643/36(`odom.yaml` `source: placeholder`). 바닥에서 192 cm를 정수 바퀴로 밀어 본 기록은 있으나 파일에 반영 안 함 | §2.1 rollout |
+| `meters_per_tick` | rollout 3회 평균 0.017884(2026-12-20 밤). 쓰는 값은 0.643/36이고 0.13 % 차이라 바꾸지 않았다 | 반영할지 정할 것 |
 | 틱 양자화 | 0.5 m/s, 100 ms 창에서 컨트롤러 twist가 약 ±36 % 흔들린다. `velocity_rolling_window_size 10`과 EKF로 완화. 필요하면 `position_feedback: false`(컨트롤러 yaml, 교수님 파일) | 실차에서 확인 |
 | 회전량 | 실차가 모델보다 약 25 % 덜 돈다(측정 회전반경 2.15 m, 계산 1.707 m). 큰 조향에서 오도메트리 yaw rate가 높다. EKF가 IMU를 함께 쓴다 | 실차에서 확인 |
 | Nav2 정지 | stale이거나 mode≠AUTONOMOUS여도 플러그인은 Nav2를 취소하지 않는다. 속도 0 래치로 움직임만 막는다(진행 검사 20 s/0.5 m에 맡김). goal을 취소하는 노드를 둘지 | `[POLICY]` |
@@ -436,18 +436,22 @@ scratch에서 만든 참조 구현(테스트 27개 통과)을 옮긴 뒤, 가짜
 | 오도메트리 선속도 | 컨트롤러는 두 뒷바퀴를 차동으로 보고 `v·R²/(R² − w²/4)`를 낸다. 한 엔코더 값을 두 바퀴에 주므로 최대 조향(R ≈ 1.7 m)에서 약 1.7 % 크게 나온다 | 참고(EKF·rollout에서 흡수) |
 | 후진 상한 | Nav2 velocity_smoother `min_velocity −0.6`, 펌웨어·플러그인 −0.5 | 플러그인이 묶음 |
 | teleop 조향 | `scale_angular 0.8`이면 0.5 m/s에서 φ = 40.6°로 포화(동작은 정상) | 참고 |
-| 조향 재보정 | 2026-12-20 14:08 pot 마운트를 다시 고정하고 다시 쟀다(c_L 3709, c_R 3223, c0 3503, k 0.07403 °/count, `firmware/steer-drive` `1af2909`). 영점은 실제 직진보다 약 +0.3° 치우침(목표 c0 약 3507). 가변저항 완전 고정과 재보정은 데모 날 | 데모 뒤 다듬기 |
+| 조향 재보정 | 2026-12-20 14:08 pot 마운트를 다시 고정하고 다시 쟀다(c_L 3709, c_R 3223, c0 3503, k 0.07403 °/count, `firmware/steer-drive` `1af2909`). 영점은 실제 직진보다 약 +0.3° 치우침(목표 c0 약 3507). 완전 고정은 하지 않았다 | [가변저항 개발 기록](../01_firmware/07_steer_pot_development.md) 7장 |
 | FAULT_ENCODER와 속도 | 묶을지 | `[POLICY]` |
 | 라이다 외부 파라미터 | yaw 180°(손 시험, 박스로 1° 안 확인), x 0.57(박스로 다듬음)·y 0·z 0.40(줄자) | 완료. SLAM에서 돌 때 벽이 두 겹이면 yaw 다시 |
 | 넓은 공간 SLAM | 1층 로비에서 맵핑 3회 실패(12 m, 16 m 설정, 세 번째는 IMU 재초기화). 오도메트리는 0.49 m 안으로 돌아왔는데 SLAM 보정은 19 m·24.6° 틀어짐. 멀고 적은 벽, `max_laser_range 12`, 움직이는 사람 (개발 과정 "1층 SLAM 맵핑 실패" 절) | 한계. 데모는 지하 지도 |
 | IMU 재초기화 | BNO085가 가끔 다시 초기화된다(1층 16:53, `/imu/data` 12 s 끊김, yaw 158.7° 점프). 원인 미상 | EKF는 각속도만 써서 영향 없음. 원인 조사 대기 |
-| micro-ROS 링크 끊김 | 노트북 부하·노드 출입 때 세션이 끊겼다. 펌웨어 `5475088`(ping 10회, 엔티티 50 ms), `efba347`(시각 동기 10회 실패 뒤) | 전체 스택 부하에서 확인 |
+| micro-ROS 링크 끊김 | 노트북 부하·노드 출입 때 세션이 끊겼다. 펌웨어 `5475088`(ping 10회, 엔티티 50 ms), `efba347`(시각 동기 10회 실패 뒤). 시연일 자율주행 13분 동안 세션이 저절로 끊긴 적은 없다 | 완화됨 |
+| 시계 되감김 → ESTOP | WSL 시계가 약 31 s마다 1.55 s 뒤로 뛰어 명령이 멈췄다 | 해결([기록](02_link_and_clock_troubleshooting.md) 문제 A) |
+| Wi-Fi 전환 → USB 끊김 | Teensy와 라이다가 함께 떨어진다 | 피하는 방법만 있음([기록](02_link_and_clock_troubleshooting.md) 문제 B) |
+| 속도 상한이 안 걸림 | `ros2 param set`은 거절돼도 0을 돌려준다. 지하 run 2에서 0.60 m/s까지 나왔다 | 해결(`049b412`: 값을 읽어 확인하고 5초마다 다시 본다) |
 | Teensy 전원 끊김 | 17:49:28 약 20 s, USB 장치가 사라짐. 로직 전원 쪽 | 원인 미상, 데모 전 배터리·커넥터 확인 |
 | Nav2 goal | 첫 goal "Starting point in lethal space". 약 3 m보다 가깝거나 옆의 goal은 최소 회전반경 2.26 m 때문에 실패 | goal을 앞쪽 멀리 둔다 |
 | 라이다 드라이버 | apt `rplidar_node`는 이 A1에서 죽는다(scan mode 빈 값, `std::bad_array_new_length`). `ros2_ws/src/rplidar_ros`(git 무시) 소스 빌드가 apt를 가린다 | 새 PC에서는 소스 빌드 필요 |
-| 오버레이 | `mitt_overlay.py`는 가짜 토픽으로만 시험 | 차에서 확인 |
+| 오버레이 | `mitt_overlay.py`를 실차 자율주행에서 썼다(지하 12-20, 시연 12-21) | 완료 |
 
 ## 마지막 갱신
 
+- 2026-12-21, 브랜치 `docs/final`. 시연 결과, 시계·Wi-Fi 문제([새 기록](02_link_and_clock_troubleshooting.md)), 속도 상한 확인을 반영했다.
 - 2026-12-20 18:30, 브랜치 `ros/real-car` `a5ee589` 위, 이 문서와 같은 커밋. 런처·`zero_sign_filter`·EKF gyro yaw·오버레이·지하 리허설·1층 3회차 반영, 1층 2회차 수치 정정.
 - (처음) 2026-12-20, 브랜치 `ros/real-car`(base `34d19be`), 플러그인과 같은 커밋. 펌웨어 기준 `firmware/imu` `2161fa7`(브랜치 재구성 전 해시 `e717ee4`, 소스 트리 동일). 검토 9개 반영.
