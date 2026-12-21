@@ -5,6 +5,8 @@
 설계의 원본은 `docs/design/dbw.md`, `docs/design/safety.md`, 절차의 원본은 `docs/build/04-firmware.md`이며,
 이 문서와 원본이 다르면 원본이 맞다.
 
+- **기준 펌웨어:** `96db352` (2026-12-21, 시연에 쓴 최종 펌웨어)
+
 - 펌웨어의 실제 코드 구조, 버전, 개발 기록과 결정 이유는 개발 문서
   `docs/01_development/01_firmware/01_firmware_development.md`에 있다.
 - **경로 표기:** 이 문서의 경로는 모두 **저장소 루트**(git clone한 `mrider` 폴더) 기준이다. 명령은 저장소 루트에서
@@ -22,8 +24,8 @@ MRider는 아이용 전동차를 노트북이 운전할 수 있게 만든 차량
 노트북 (ROS 2)
   │  /mitt/dbw/command : "조향각 0.1 rad"            ▲  /mitt/dbw/status : "지금 0.098 rad, 상태 정상"
   ▼  (USB 케이블, micro-ROS)                          │
-Teensy 4.1 ── 각도 센서(AS5600)로 실제 각도를 읽고 ─────┘
-  │            목표와 비교해서 모터에 줄 힘(effort)을 계산 (1초에 200번)
+Teensy 4.1 ── 각도 센서로 실제 각도를 읽고 ─────────────┘
+  │            목표와 비교해서 모터에 줄 힘(effort)을 계산 (1초에 208번)
   ▼  PWM 펄스 (핀 2)
 신호 MUX ─▶ 모터 드라이버 MDDS30 ─▶ 조향 모터 ─▶ 바퀴가 돌아감 ─▶ 센서가 다시 읽음
 ```
@@ -123,6 +125,9 @@ MRider가 쓰는 신호는 네 종류이고, 각각 Teensy 안의 전용 하드�
 
 ### 3.3 I²C — 각도 센서 읽기 (핀 18, 19)
 
+> **2호차는 AS5600 대신 가변저항을 쓴다.** 같은 핀 18을 아날로그 입력으로 읽고, 핀 19는 쓰지 않는다. 이 절의 k·c0 개념은 그대로 맞고,
+> 가변저항의 배선·보정은 [조향 가변저항 가이드](05_steer_pot_guide.md)에 있다. 이 절은 원본 설계(AS5600) 설명이다.
+
 **AS5600**은 자석의 방향으로 각도를 재는 센서다. 회전축 끝에 자석을 붙이고 그 앞에 센서를 두면, 한 바퀴를
 0 ~ 4095의 숫자(12비트)로 알려준다. Teensy는 두 가닥 선(SDA 데이터, SCL 클럭)으로 된 **I²C** 통신으로 이 값을 읽는다.
 
@@ -144,25 +149,27 @@ Stage 0에서 끝에서 끝까지 돌려 보며 값이 끊김 없이 한 방향�
 ### 3.5 UART 시리얼 — RC 수신기 (핀 15)
 
 사람이 조종하는 RC 송신기의 신호를 수신기가 받아 **i-BUS**라는 시리얼 형식(115200 bps)으로 Teensy에 넘긴다.
-약 7.7 ms마다 14채널 값이 한 묶음(프레임)으로 온다. 프레임이 끊기면 "RC 신호 상실"로 판단한다. (Stage 2에서 추가)
+약 7.7 ms마다 14채널 값이 한 묶음(프레임)으로 온다. 프레임이 끊기면 "RC 신호 상실"로 판단한다.
 
 ### 3.6 단순 디지털 입출력 — E-stop 감지, 릴레이 (핀 20, 21)
 
 핀 20은 비상정지 회로에 전기가 살아 있는지(HIGH) 읽고, 핀 21은 릴레이를 켜서 모터 제어권을 DBW 쪽으로
-가져온다. 이 둘의 의미는 5장에서 설명한다. (Stage 0/3에서 추가)
+가져온다. 이 둘의 의미는 5장에서 설명한다.
 
 ### 3.7 핀 배치 요약
 
-| 핀 | 신호 | 연결 대상 | 현재 펌웨어(Stage 0, 센싱만) |
+| 핀 | 신호 | 연결 대상 | 펌웨어가 하는 일 |
 |---|---|---|---|
-| **0, 1** | 직교 엔코더 A, B | 구동축 Hall 센서 | **읽음** → 바퀴 속도·누적값 |
-| 2 | PWM (조향) | 신호 MUX → MDDS30 RC1 → 조향 모터 | 항상 1500 µs (Stage 1에서 사용) |
-| 3 | PWM (구동) | 신호 MUX → MDDS30 RC2 → 후륜 모터 | 항상 1500 µs (Stage 2에서 사용) |
-| 15 | i-BUS (Serial3 RX) | RC 수신기 | 미사용 |
-| **18, 19** | I²C SDA, SCL | AS5600 각도 센서 | **읽음** → 조향각 |
-| 20 | E-stop 감지 입력 | 릴레이 보드의 분압 회로 | 미사용 |
-| 21 | 릴레이 게이트 출력 | 릴레이 MUX 코일 | 항상 LOW |
-| 13 | 내장 LED | 없음 (제어 주기마다 깜빡여 오실로스코프로 주기 확인) | 사용 |
+| **0, 1** | 직교 엔코더 A, B | 구동축 Hall 센서 | 바퀴 속도·누적값을 읽는다 |
+| 2 | PWM (조향) | 신호 MUX → MDDS30 RC1 → 조향 모터 | 위치 루프의 effort를 펄스로 낸다 |
+| 3 | PWM (구동) | 신호 MUX → MDDS30 RC2 → 후륜 모터 | 속도 루프의 effort를 펄스로 낸다 |
+| 15 | i-BUS (Serial3 RX) | RC 수신기 | 스틱, SwA, SwC를 읽는다 |
+| **18** | 조향각 | **2호차: 가변저항(아날로그)**. 원본: AS5600 SDA | 매 틱 읽는다 |
+| 19 | I²C SCL | 원본: AS5600. 2호차는 안 씀 | 2호차는 켜지 않는다 |
+| 16, 17 | I²C SCL1, SDA1 (`Wire1`) | IMU BNO085 | 틱 사이에 읽어 `/imu/data`로 낸다 |
+| 20 | E-stop 감지 입력 | 릴레이 보드의 분압 회로 | LOW면 바로 ESTOP |
+| 21 | 릴레이 게이트 출력 | 릴레이 MUX 코일 | 재허가했을 때만 HIGH(DBW) |
+| 13 | 내장 LED | 없음 | 틱마다 뒤집는다(오실로스코프로 주기 확인) |
 
 > 핀 0을 엔코더가 쓰면 Serial1(RX가 핀 0)을 쓸 수 없고, 핀 20을 쓰면 Serial5(TX가 핀 20)를 쓸 수 없다.
 > 그래서 i-BUS는 Serial3(핀 15)에 연결한다. 핀 하나가 여러 기능을 겸하기 때문에 생기는 제약이다.
@@ -187,16 +194,17 @@ Teensy는 ROS 2 전체를 돌릴 만큼 크지 않다. 그래서 **micro-ROS**�
 
 ### 4.3 MRider의 인터페이스
 
-| 이름 | 방향 | 내용 | 현재 펌웨어 |
-|---|---|---|---|
-| `/mitt/dbw/status` (`mitt_msgs/DbwStatus`) | Teensy → 노트북 | 실제 각도, 추종 중인 목표, 속도, 엔코더 누적값, 모드, 고장 비트 | 있음 (모드는 항상 0, 목표는 0) |
-| `/mitt/dbw/debug` | Teensy → 노트북 | 내부값: 센서 raw, I²C·자석 상태, c0, 워치독 리셋 여부 | 있음 |
-| `/mitt/dbw/zero_steering` (서비스) | 노트북 → Teensy | 지금 각도를 영점(c0)으로 저장 | 있음 |
-| `/mitt/dbw/command` (`mitt_msgs/DbwCommand`) | 노트북 → Teensy | 목표 조향각(rad), 목표 속도(m/s) | Stage 1부터 |
-| 파라미터 `kp ki kd effort_max enable` | 노트북 ↔ Teensy | PID 게인과 동작 허가 | Stage 1부터 |
+| 이름 | 방향 | 내용 |
+|---|---|---|
+| `/mitt/dbw/status` (`mitt_msgs/DbwStatus`) | Teensy → 노트북 | 실제 각도, 추종 중인 목표, 속도, 엔코더 누적값, 모드, 고장 비트 |
+| `/mitt/dbw/command` (`mitt_msgs/DbwCommand`) | 노트북 → Teensy | 목표 조향각(rad), 목표 속도(m/s) |
+| `/imu/data` (`sensor_msgs/Imu`) | Teensy → 노트북 | IMU 방향·각속도·가속도 |
+| `/mitt/dbw/zero_steering` (서비스) | 노트북 → Teensy | 지금 각도를 영점(c0)으로 저장. **E-stop을 누른 상태에서만** 받는다 |
 
-현재 `/mitt/dbw/debug`의 `data` 순서: 0 AS5600 raw · 1 I²C 응답(0/1) · 2 자석 정상(0/1) · 3 c0 · 4 직전 리셋이 워치독(0/1).
-기능이 추가되면 뒤에 항목이 늘어난다.
+- **도메인:** 펌웨어는 ROS 도메인 10 + 차량 번호에서 말한다. 2호차는 12다.
+- **센서 raw 값은 토픽에 없다.** bench 스케치(`pot_check`, `as5600_check`)로 본다.
+- **게인을 바꾸는 ROS 파라미터도 없다.** `include/config/mitt_config.h`를 고쳐 다시 올린다.
+- 초기 버전에 있던 `/mitt/dbw/debug`는 원래 설계에 없는 토픽이라 없앴다.
 
 `mitt_msgs`는 MRider가 직접 정의한 메시지라서 표준 micro-ROS 라이브러리에 들어 있지 않다. 그래서 라이브러리를
 `mitt_msgs`를 포함해 **다시 빌드**해야 하고, 그 과정을 `firmware/mitt_dbw/scripts/build_microros_lib.sh`가 한다.
@@ -219,8 +227,9 @@ Teensy는 ROS 2 전체를 돌릴 만큼 크지 않다. 그래서 **micro-ROS**�
   누르면 전기가 끊겨 모터가 멈춘다. Teensy가 죽어 있어도 동작한다.
 - **릴레이 MUX**는 모터를 원래 차의 제어기(STOCK)와 DBW 중 어디에 연결할지 고른다. 코일에 전기가 없으면 **STOCK**이
   기본값이라, 전원·논리 회로 어디가 고장 나도 원래 차로 돌아간다.
-- **신호 MUX**는 모터 드라이버에 가는 펄스를 Teensy가 줄지, RC 수신기가 직접 줄지 고른다. Teensy가 멈춰도
-  사람이 RC로 바로 조종할 수 있게 하는 장치다(Layer B).
+- **신호 MUX**는 모터 드라이버에 가는 펄스를 Teensy가 줄지, RC 수신기가 직접 줄지 고른다. Teensy 펌웨어를 거치지 않고
+  사람이 RC로 바로 조종하는 길이다(Layer B). 다만 릴레이가 DBW일 때만 모터에 닿으므로, Teensy가 꺼지거나 리셋되면 STOCK이 된다
+  ([하드웨어 아키텍처 가이드](../07_hw_architecture/01_hw_architecture_guide.md) §4).
 
 펌웨어의 몫은 **멈춘 뒤 실수로 다시 출발하지 않게 하는 것**이다. 예를 들어 E-stop을 풀면 하드웨어는 바로 전기를
 되살리지만, 펌웨어는 사람이 RC로 다시 허가(arm)하기 전까지 정지 상태를 유지한다. 핀 20의 E-stop 감지 입력은
@@ -249,12 +258,12 @@ Teensy를 강제로 리셋한다. 리셋되면 펄스가 끊기고, 드라이버
 ### 5.4 센서를 믿기 전에 확인
 
 위치 루프는 센서 값을 믿고 모터를 민다. 센서가 틀리면 엉뚱한 방향으로 힘껏 민다. 그래서 매 주기 센서 값을
-검사한다. I²C 응답이 없거나, 자석이 감지되지 않거나, 각도가 물리적으로 불가능한 범위이거나, 한 주기(5 ms)에
-3° 넘게 튀면 **고장**으로 보고 즉시 출력을 중립으로 둔다. 원칙은 "**나쁜 각도로는 절대 루프를 돌리지 않는다**"다.
+검사한다. 센서가 대답하지 않거나(AS5600은 자석이 없을 때, 가변저항은 값이 양 끝에 붙거나 흔들릴 때), 각도가 물리적으로
+불가능한 범위이거나, 한 주기(4.8 ms)에 약 3° 넘게 튀면 **고장**으로 보고 즉시 출력을 중립으로 둔다. 원칙은 "**나쁜 각도로는 절대 루프를 돌리지 않는다**"다.
 
 ### 5.5 기계적 한계와 stall
 
-조향은 좌우 ±22.5°까지만 움직인다. 끝에 닿았는데 계속 밀면 기구가 상하고 모터가 과열된다. 그래서 끝 근처에서는
+조향은 설계상 좌우 ±22.5°까지만 움직인다(2호차는 더 좁아 왼쪽 약 15°, 오른쪽 약 20°). 끝에 닿았는데 계속 밀면 기구가 상하고 모터가 과열된다. 그래서 끝 근처에서는
 **중앙 쪽으로만** 힘을 줄 수 있게 막는다(limit clamp). 또 힘을 주는데도 각도가 움직이지 않는 상태(무언가 걸림,
 **stall**)가 0.5초 이어지면 힘을 작게 줄인다.
 
@@ -280,7 +289,8 @@ Teensy는 지금 상태를 `DbwStatus`의 **mode**와 **faults**로 알린다. m
 | **I** (적분) | `ki × 오차의 누적` | 작은 오차가 오래 남으면 조금씩 힘을 키워 마저 없앰 | 느린 큰 출렁임, 누적(windup) |
 
 P만으로는 마찰 때문에 목표 바로 앞에서 멈추는 **정상상태 오차**가 남는 경우가 많다. I가 그 마지막 차이를 없앤다.
-다만 I는 오차를 계속 더하기 때문에, 모터가 이미 최대 힘을 내는데도 더하면 값이 쌓여 나중에 크게 지나친다
+2호차 최종 펌웨어는 I 대신 **마찰 보상**(오차 방향으로 일정한 effort 0.12를 더함)으로 이 차이를 없앤다.
+I를 쓸 때 조심할 점이 있다. I는 오차를 계속 더하기 때문에, 모터가 이미 최대 힘을 내는데도 더하면 값이 쌓여 나중에 크게 지나친다
 (windup). 그래서 출력이 한계일 때는 더하지 않고, 누적값 자체에도 상한을 둔다.
 
 D는 오차가 아니라 **실제 각도의 변화 속도**에 거는데, 목표가 갑자기 바뀌는 순간 D가 튀는 것(derivative kick)을
@@ -321,9 +331,9 @@ D는 오차가 아니라 **실제 각도의 변화 속도**에 거는데, 목표
 |---|---|---|---|
 | 7.2 배선 전 | — | `VUSB`–`VIN` 분리 | — |
 | 7.3 Stage 0 | 각도 센서, 엔코더 | 센서가 맞는 값을 내는가, USB가 안 끊기는가 | bench 스케치 → `mitt_dbw` |
-| 7.4 Stage 1 | 조향 모터 (전류 제한 전원) | 출력 부호, 위치 루프 성능, 안전 동작 | `pwm_effort_check` → `mitt_dbw` → `mitt_dbw_hangtest` |
-| 7.5 Stage 2 | RC 수신기, 구동 모터 | 두 겹의 수동 조종 | `ibus_monitor` → (펌웨어 확장) |
-| 7.6 E-stop | E-stop 감지, 릴레이 | 멈춘 뒤 함부로 재출발하지 않음 | `estop_relay_check` → (펌웨어 확장) |
+| 7.4 Stage 1 | 조향 모터 (전류 제한 전원) | 출력 부호, 위치 루프 성능, 안전 동작 | `pwm_effort_check` → `tune_bench` → `mitt_dbw` |
+| 7.5 Stage 2 | RC 수신기, 구동 모터 | 두 겹의 수동 조종 | `ibus_monitor` → `mitt_dbw` |
+| 7.6 E-stop | E-stop 감지, 릴레이 | 멈춘 뒤 함부로 재출발하지 않음 | `estop_relay_check` → `mitt_dbw` |
 
 ### 7.1 모든 단계에서 쓰는 기본 조작
 
@@ -370,14 +380,14 @@ pio device monitor
 **(5) 본 펌웨어와 agent.** `mitt_dbw`는 시리얼 모니터 대신 ROS 2로 대화한다.
 ```bash
 cd firmware/mitt_dbw               # 저장소 루트에서
-pio run -e mitt_dbw -t upload                         # 올리기 (실패하면 한 번 더)
+pio run -e mitt_dbw_v2 -t upload                      # 2호차용 올리기 (실패하면 한 번 더)
 
 # 터미널 A: agent (켜 둔다). ~/uros_ws = 04-firmware.md §4.2의 agent 설치 위치
 source /opt/ros/humble/setup.bash && source ~/uros_ws/install/local_setup.bash
 ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyACM0 -b 115200
 
-# 터미널 B: 확인용 (새 터미널마다, 저장소 루트에서 이 source 두 줄이 필요하다)
-source /opt/ros/humble/setup.bash && source ros2_ws/install/setup.bash
+# 터미널 B: 확인용 (새 터미널마다, 저장소 루트에서 이 한 줄이 필요하다. 도메인 12)
+MITT_VEHICLE=2 source ros2_ws/setup_env.sh && export ROS_LOCALHOST_ONLY=0
 ros2 topic echo /mitt/dbw/status
 ```
 agent 터미널에 `session established`가 보이면 연결된 것이다.
@@ -498,20 +508,18 @@ UBEC 5 V를 `VIN`에 넣어야 Teensy가 켜진다. "USB만 꽂았더니 Teensy�
 - **왜:** 센서의 raw 숫자를 "바퀴가 몇 도 꺾였나"로 바꾸려면 배율 k와 영점 c0가 필요하다(3.3절). 부호 약속은
   **왼쪽으로 꺾인 것이 +** 다(`calibration.md` §1, ROS 표준 REP-103).
 - **어떻게:** 바퀴를 띄우고 조향 모터는 **전원 없이**(손으로 돌릴 수 있게) 둔다.
-  1. `mitt_dbw`를 올리고 agent를 켠다(7.1 (5)).
-  2. raw 값 보기: `ros2 topic echo /mitt/dbw/debug`에서 `data`의 첫 번째 값(0번)이 AS5600 raw다.
-     1번·2번이 1이면 센서가 대답하고 자석도 정상이라는 뜻이다.
+  1. **2호차(가변저항)는 [조향 가변저항 가이드](05_steer_pot_guide.md)의 순서를 따른다.** 보정 도구 `steer_pot_calib.py`가 아래 2–4를 대신한다.
+     아래는 AS5600을 쓰는 차의 순서다.
+  2. raw 값 보기: `as5600_check`를 올리고 시리얼 모니터에서 `raw`를 읽는다.
   3. 바퀴를 **왼쪽 끝**까지 돌리고, 디지털 각도계로 바퀴 각도 `θL`(약 +22.5°)과 raw `cL`을 적는다.
      **오른쪽 끝**에서 `θR`(약 −22.5°)과 `cR`을 적는다. 중간 몇 곳도 적어 두면 직선인지 확인할 수 있다.
-  4. `k = (θL − θR) / (cL − cR)`을 계산해 `include/mitt_config.h`의 `kSteerDegPerCount`에 넣고 다시 빌드·업로드한다.
-     음수가 나와도 그대로 넣는다(센서 방향에 따라 다르다).
-  5. 바퀴를 직자 등으로 **정확히 정면**에 맞추고 영점을 저장한다. 응답에 나오는 c0 값을
-     `config/calibration/steering.yaml`에도 적는다.
+  4. `k = (θL − θR) / (cL − cR)`을 계산해 `firmware/mitt_dbw/include/config/vehicle_config.h`의 그 차량 자리에 `cL`·`cR`과 함께 넣고
+     `mitt_dbw`를 빌드·업로드한다. 음수가 나와도 그대로 넣는다(센서 방향에 따라 다르다).
+  5. agent를 켜고(7.1 (5)), **E-stop을 누른 채** 바퀴를 정확히 정면에 맞춰 영점을 저장한다. 응답에 나오는 c0 값을 검증 문서에 적는다.
      ```bash
      ros2 service call /mitt/dbw/zero_steering std_srvs/srv/Trigger {}
      ```
-  6. 확인: `ros2 topic echo /mitt/dbw/status`의 `steering_angle`(rad)이 각도계와 맞는지 몇 곳에서 본다.
-     정면 0, 왼쪽 끝 약 +0.39, 오른쪽 끝 약 −0.39.
+  6. 확인: `ros2 topic echo /mitt/dbw/status`의 `steering_angle`(rad)이 각도계와 맞는지 몇 곳에서 본다. 정면 0, 왼쪽 +, 오른쪽 −.
   7. 센서 선을 뽑아 본다. `faults`에 1이 켜지고 mode가 0인지 확인한다(고장을 제대로 잡는지).
 
 **⑦ USB 30분 안정성.**
@@ -521,7 +529,7 @@ UBEC 5 V를 `VIN`에 넣어야 Teensy가 켜진다. "USB만 꽂았더니 Teensy�
   ```bash
   timeout 1800 ros2 topic hz /mitt/dbw/status > dbw_hz.log 2>&1    # 현재 폴더에 기록
   ```
-  기록에 `average rate`가 계속 200 근처로 찍히고, agent 터미널에 연결이 끊겼다 다시 맺어진 흔적이 없어야 한다
+  기록에 `average rate`가 계속 208 근처로 찍히고, agent 터미널에 연결이 끊겼다 다시 맺어진 흔적이 없어야 한다
   (목표: 30분 동안 끊김 0회). 끊기면 케이블, USB 포트, usbipd 순으로 의심한다.
 
 **Stage 0 gate:** wrap 없음 · k와 c0 측정·기록 · 센서를 뽑으면 고장 비트 · 30분 끊김 0회 · 엔코더 방향 확인.
@@ -539,9 +547,9 @@ UBEC 5 V를 `VIN`에 넣어야 Teensy가 켜진다. "USB만 꽂았더니 Teensy�
   (`03-electrical.md` §3.5.4)에 있다. 조향 펄스는 그 보드의 `PWM 1 · steer` 헤더, i-BUS는 `i-BUS in` 단자와 R5·R6로 나간다.
   수신기·MUX·드라이버의 연결 관계는 `docs/images/rc-mux-estop.svg`(`03-electrical.md` §3.5.1)에 있다.
 
-> **현재 저장소의 펌웨어는 Stage 0(센싱만)이다.** 이 절에서 쓰는 `mitt_dbw`의 기능(명령 추종, `enable`·게인
-> 파라미터, effort·P/I/D 디버그 값, `mitt_dbw_hangtest`)은 Stage 1을 시작할 때 펌웨어에 추가한다.
-> 아래 설명은 그 기능이 들어온 뒤의 사용법이다. debug 값의 번호도 그때 기준이다.
+> **최종 펌웨어(`96db352`)에는 조향·구동 루프가 모두 들어 있다.** 재허가(SwC KILL → MANUAL)를 하면 바퀴가 실제로 움직인다.
+> 새로 빌드한 펌웨어의 첫 재허가는 반드시 바퀴를 띄우고 한다. 2호차에서 게인을 정한 과정은
+> [폐루프 튜닝 기록](../../01_development/01_firmware/09_pid_tunning/01_tuning_process.md)에 있다.
 
 **왜.** 처음 루프를 닫을 때는 게인이 틀리거나 부호가 반대일 수 있다. **전류를 제한한 실험용 전원**을 쓰면 루프가
 폭주해도 모터가 힘없이 웅웅거리는 정도로 끝난다. 구동 모터와 바퀴 접지는 아직 하지 않는다.
@@ -570,8 +578,12 @@ UBEC 5 V를 `VIN`에 넣어야 Teensy가 켜진다. "USB만 꽂았더니 Teensy�
   | `f` | PWM 주기 변경 (중립일 때만) |
   | `H` (대문자) | hang 테스트 |
 
-  `2`를 누르면 1초 뒤 `raw moved +N counts = +X deg`와 함께 결론이 찍힌다. `+effort -> +angle : kSteerEffortSign = +1`
-  이면 그대로, `-1`이라고 나오면 `firmware/mitt_dbw/include/mitt_config.h`의 `kSteerEffortSign`을 `-1.0f`로 바꾼다.
+  `2`를 누르면 1초 뒤 `raw moved +N counts = +X deg`와 함께 결론이 찍힌다. `+effort -> +angle`로 시작하는 줄이면 배선이 맞다.
+  `+effort -> -angle`이면 원칙은 **펌웨어를 고치지 말고 배선을 고친다**이다. 벤치에서는 MDDS30 Left 출력(MLA·MLB)에 물린 조향 모터 선 두 가닥을 바꿔 끼운다.
+  원본이 펌웨어로 부호를 뒤집는 것을 막는다(`03-electrical.md` §3.4 WARNING "It is recoverable by flipping a sign in firmware. **Do not.** … Fix the wire.").
+  릴레이 MUX를 단 차량에서는 [통합 펌웨어 설계](../../01_development/01_firmware/04_integrated_firmware_design.md) 6절의 방법을 따른다.
+  2호차는 예외다. 팀 결정(2026-12-20)으로 `vehicle_config.h`의 `kSteerPulseSign = -1`이 펄스 방향을 뒤집는다. 이유는
+  [가변저항 개발 기록](../../01_development/01_firmware/07_steer_pot_development.md) 4.5절에 있다. 스케치가 찍는 `kSteerEffortSign`은 옛 이름이고 본 펌웨어에는 없다.
   `barely moved`가 나오면 effort가 너무 작거나 전원이 없는 것이니 `3`으로 다시 해 본다.
   이 스케치 안의 `kSteerDegPerCount`가 ⑥에서 정한 값과 같아야 부호 판단이 맞다(스케치 46번째 줄).
 
@@ -583,48 +595,41 @@ UBEC 5 V를 `VIN`에 넣어야 Teensy가 켜진다. "USB만 꽂았더니 Teensy�
 `3`처럼 effort를 주는 1초 사이에 Teensy의 **PROGRAM 버튼**을 누른다. 펌웨어가 멈추며 펄스가 끊기고, 모터는
 **100 ms 안에 서야** 한다(`SW6 = 0`). 계속 돌면 DIP 스위치를 다시 확인한다. 다시 쓰려면 스케치를 다시 올린다.
 
-**④ 위치 루프 튜닝 — `mitt_dbw`.**
-- **준비:** ①에서 정한 부호, ⑥에서 정한 k가 `mitt_config.h`에 들어간 상태로 `mitt_dbw`를 빌드·업로드하고 agent를 켠다.
-- **명령 보내기 — rqt_publisher.** 새 터미널에서 (source 두 줄 후) `ros2 run rqt_publisher rqt_publisher`.
-  창에서 Topic에 `/mitt/dbw/command`, Type에 `mitt_msgs/msg/DbwCommand`, Freq에 `50`을 넣고 `+`로 추가한 뒤
-  왼쪽 체크박스를 켜면 50 Hz로 계속 보낸다. 목표 각도는 `steering_angle`의 Expression 칸을 고쳐 바꾼다
-  (라디안: 5° = `0.0873`, 10° = `0.1745`, 20° = `0.3491`). 계속 보내는 중에 값만 바꾸므로 명령이 끊기지 않는다.
-- **허가와 게인 — 또 다른 터미널.**
+**④ 위치 루프 튜닝 — `tune_bench`.**
+- **왜 따로 있나:** 본 펌웨어는 게인을 실행 중에 바꿀 수 없다. `tune_bench`는 본 펌웨어와 같은 제어식을 쓰면서 게인을 USB 시리얼로 바꾼다.
+- **준비:** 바퀴를 띄우고 E-stop을 손에 쥔다. 이 스케치에는 재허가, RC 조종, 폭주 감시가 **없다.** agent를 끈다.
   ```bash
-  ros2 param set /mitt_dbw effort_max 0.3     # 처음엔 작게
-  ros2 param set /mitt_dbw kp 1.0             # P부터, 작게
-  ros2 param set /mitt_dbw enable true        # 거부되면: 센서 고장 또는 명령이 안 오는 중
+  cd firmware/bench && pio run -e tune_bench -t upload
+  cd ../.. && python3 docs/01_development/01_firmware/09_pid_tunning/tools/tune.py    # 명령을 치면 기록도 남는다
   ```
-- **그래프 보기:** `ros2 run rqt_plot rqt_plot /mitt/dbw/status/steering_angle /mitt/dbw/status/steering_setpoint`
-- **튜닝 진행 (6.2절의 순서):**
-  1. 목표를 0 ↔ 10°로 바꿔 가며 `kp`를 조금씩 올린다(`1.0` → `1.5` → `2.0` …). 반응이 빨라지다가 목표를 지나쳐
-     흔들리기 시작하면 그 직전 값으로 돌아간다.
-  2. `kd`를 `0.02`처럼 작게 넣어 흔들림이 줄어드는지 본다. 너무 크면 모터가 덜덜 떤다.
-  3. 목표에 1° 넘게 못 미치고 멈추면 `ki`를 작게(`0.2` 등) 넣는다.
-  4. 출력이 한계에 붙어 있는지는 `ros2 topic echo /mitt/dbw/debug`의 0번 값(effort)이 `effort_max`와 같은지로 본다.
-     붙어 있으면 `effort_max`를 조금 올린다.
-- **측정 기록:** 6.3절 여섯 가지를 측정할 때는 `ros2 bag record /mitt/dbw/status /mitt/dbw/debug /mitt/dbw/command`로
-  원자료를 남긴다(멈출 때 `Ctrl+C`). 스텝 응답은 10°짜리 목표 변경을, 왕복 RMS는 천천히 ±20°를 오가는 명령을 쓴다.
-- **멈추기:** `ros2 param set /mitt_dbw enable false` 또는 rqt_publisher의 체크박스 끄기 → 중앙 복귀 후 정지.
-- **마무리:** 찾은 게인을 `mitt_config.h`의 `kSteerKpDefault` 등에 옮겨 적는다. 파라미터는 재부팅하면 사라진다.
+- **진행 (6.2절의 순서).** 명령 목록은 `firmware/bench/src/tune_bench.cpp` 머리말에 있다.
+  1. 마찰부터 잰다. effort를 천천히 올려 움직이기 시작하는 값을 보고 `u_static`을 정한다.
+  2. 목표를 좌우로 계단처럼 바꿔 가며 `kp`를 올린다. 목표를 지나쳐 흔들리기 직전 값으로 돌아간다.
+  3. `kd`를 조금씩 넣어 흔들림을 줄인다. 너무 크면 모터가 덜덜 떤다.
+  4. 그래도 목표 앞에서 멈추면 그때 `ki`를 조금 넣는다. 2호차는 `u_static`으로 충분해 `ki`가 0이다.
+- **마무리:** 찾은 값을 `firmware/mitt_dbw/include/config/mitt_config.h`의 `kSteerKpDefault` 등에 옮겨 커밋하고 `mitt_dbw`를 올린다.
+- **본 펌웨어로 확인 (바퀴 띄움):** agent를 켜고 SwC를 KILL → MANUAL로 넘긴 뒤 스틱을 좌우로 움직인다.
+  `ros2 run rqt_plot rqt_plot /mitt/dbw/status/steering_angle /mitt/dbw/status/steering_setpoint`로 목표와 실제 각도를 겹쳐 본다.
+- **노트북 명령으로 확인:** `rqt_publisher`에서 `/mitt/dbw/command`를 50 Hz로 보내면서 SwC를 AUTO로 올린다. 명령이 먼저 오고 있어야 AUTO로 넘어간다.
+  목표는 `steering_angle` 칸에 rad로 넣는다(5° = `0.0873`, 10° = `0.1745`).
+- **측정 기록:** `ros2 bag record /mitt/dbw/status /mitt/dbw/command`. 방법과 기준은 [폐루프 검증](../../03_validation/01_firmware/07_closed_loop.md)에 있다.
 
 **⑤ 안전 동작 확인 — `mitt_dbw`.** 각 동작이 실제로 일어나는지 눈과 숫자로 본다.
 
 | 시험 | 하는 법 | 기대 결과 |
 |---|---|---|
-| 한계 클램프 | 목표를 `0.40`(한계 밖)으로 | 약 21.5°에서 멈춤, `faults`에 4, 바깥쪽 힘 없음 |
-| stall | TRACKING 중 조향 암을 손으로 잡아 막기 | 0.5초 안에 `faults`에 8, debug 0번 값이 ±0.15 이하로 줄어듦 |
-| 명령 끊김 | rqt_publisher 체크박스 끄기 | 0.5초 안에 mode 0, 중앙 복귀 후 debug 6번 값이 1500 |
-| 센서 고장 | TRACKING 중 AS5600 선 뽑기 | 즉시 mode 0, `faults`에 1, 펄스 1500 |
+| 한계 클램프 | 목표를 `0.40`(한계 밖)으로 | 기구 끝보다 약 1.5° 안쪽에서 멈춤, `faults`에 4 |
+| stall | 조향 암을 손으로 잡아 막기 | 0.5초 안에 `faults`에 8, 미는 힘이 줄어듦 |
+| 명령 끊김 | AUTO에서 rqt_publisher 체크박스 끄기 | 0.5초 안에 mode 0, `faults`에 2, 바퀴가 가운데로 돌아온 뒤 정지 |
+| 센서 고장 | 달리는 중 각도 센서 선 뽑기 | 즉시 mode 0, `faults`에 1 |
+| 다시 출발하지 않음 | 위 원인을 되돌리기 | mode 0 그대로. SwC KILL → MANUAL로만 풀린다 |
 
 **⑥ hang 테스트 — 워치독이 실제로 동작하는가.**
 - **왜:** 리셋(③)은 펄스를 끊지만 hang(펌웨어 멈춤)은 펄스가 계속 나온다. 이 상황을 끝내는 것은 워치독뿐이다.
   한 번도 시험하지 않은 워치독은 없는 것과 같다.
 - **간단한 방법:** `pwm_effort_check`에서 `H`. +0.10 effort를 준 뒤 일부러 멈춘다. 모터가 **약 350 ms(250 + 100)
   안에** 서야 한다. 계속 돌면 워치독이 설정되지 않은 것이다.
-- **본 펌웨어로:** `pio run -e mitt_dbw_hangtest -t upload` 후 TRACKING에서 목표를 크게 바꿔 모터가 도는 중에
-  `ros2 topic pub --once /mitt/dbw/hang_test std_msgs/msg/Empty {}`. 모터가 서고 Teensy가 재부팅된다. 재연결 후
-  debug 8번 값이 1이면 워치독 리셋이었다는 뜻이다. **시험이 끝나면 반드시 `mitt_dbw`를 다시 올린다.**
+- **본 펌웨어에는 hang 시험 기능이 없다.** 설계에는 있었지만 만들지 않았다([통합 펌웨어 설계](../../01_development/01_firmware/04_integrated_firmware_design.md) 머리의 "구현과 다른 점").
 - 측정한 시간과 워치독 설정(250 ms)을 함께 기록한다.
 
 **Stage 1 gate:** 6.3절 여섯 가지 측정 기록 · 신호 끊김 정지 확인(③) · 클램프·stall·끊김 확인(⑤) · hang 테스트(⑥) ·
@@ -644,8 +649,8 @@ Layer B이므로, **Teensy를 일부러 멈춘 상태에서** 시험한다.
    오류가 없는가, 채널 배치(CH1 조향, CH2 스로틀, CH5 MUX 선택, CH6 KILL/MANUAL/AUTO)가 맞는가.
 3. **송신기를 꺼 본다.** `NO FRAMES`가 뜨면 펌웨어가 신호 상실을 잡을 수 있다. 프레임이 계속 들어오면 수신기가
    failsafe 값을 보내는 중이므로, 송신기에서 **CH6의 failsafe를 KILL로** 설정하고 다시 시험한다.
-4. 이후 펌웨어에 RC 해석과 구동 채널을 추가하고(이전 전체 버전 `mitt_dbw_firmware.patch` 참고),
-   `04-firmware.md` §4.5의 Layer A/B 시험을 한다.
+4. `mitt_dbw`를 올리고 `04-firmware.md` §4.5의 Layer A/B 시험을 한다. **Layer B에서 나올 때는 SwC KILL → SwA 위 → SwC 가운데** 순서로 한다
+   (그냥 되돌리면 차가 뒤로 구른 적이 있다, [펌웨어 개발 기록](../../01_development/01_firmware/01_firmware_development.md) 10.1절).
 
 ### 7.6 E-stop 감지와 릴레이
 
@@ -660,7 +665,7 @@ Layer B이므로, **Teensy를 일부러 멈춘 상태에서** 시험한다.
    읽혀야 안전하다). 한 번 누를 때 전환이 한 번만 세어져야 한다.
 3. 모니터에서 `g`를 누르면 릴레이가 DBW 쪽으로 붙고(딸깍), `x`를 누르면 STOCK으로 돌아간다. E-stop을 누르면 `g`가
    거부되고 릴레이가 떨어져야 한다. 전원을 다시 켰을 때 릴레이는 STOCK이어야 한다.
-4. 이후 펌웨어에 감지·hold-off·재허가 규칙을 추가한다.
+4. `mitt_dbw`를 올리고 같은 시험을 한다. E-stop을 풀어도 mode 0이고, 1초 뒤 SwC KILL → MANUAL을 해야 움직인다.
 
 이후 단계(벤치 failsafe 시험, 지면 주행)는 `docs/build/06-bench-test.md`, `07-manual-drive.md`를 따른다.
 
@@ -689,7 +694,7 @@ build_src_filter = +<i2c_scan.cpp>   ; 이 환경은 이 파일 하나만 컴파
 ```
 
 **환경(env)** 은 "어떤 소스로 어떤 펌웨어를 만들지"의 단위다. `firmware/bench`는 스케치마다 환경이 하나씩 있고,
-`firmware/mitt_dbw`에는 `mitt_dbw`(본 펌웨어)와 `uros_echo`(통신 테스트) 두 개가 있다. 명령의 `-e` 뒤에 이 이름을 쓴다.
+`firmware/mitt_dbw`에는 `mitt_dbw_v2`(2호차 본 펌웨어)와 `uros_echo_v2`(통신 테스트) 두 개가 있다. 명령의 `-e` 뒤에 이 이름을 쓴다.
 
 PlatformIO가 받아 둔 도구는 `~/.platformio/`에, 빌드 결과물은 각 프로젝트의 `.pio/` 폴더에 생긴다. `.pio/`는
 언제든 다시 만들 수 있으므로 git에 올리지 않는다(`firmware/.gitignore`).
@@ -737,7 +742,6 @@ PlatformIO가 받아 둔 도구는 `~/.platformio/`에, 빌드 결과물은 각 
 | `ros2 topic echo /mitt/dbw/status` | 토픽 내용을 계속 출력. `--once`를 붙이면 한 번만 |
 | `ros2 topic hz /mitt/dbw/status` | 토픽이 초당 몇 번 오는지 측정 |
 | `ros2 service call /mitt/dbw/zero_steering std_srvs/srv/Trigger {}` | 서비스 호출: `<서비스 이름> <형식> <요청 내용>`. Trigger는 내용 없는 요청이라 `{}` |
-| `ros2 param set /mitt_dbw kp 2.0` | (Stage 1부터) `mitt_dbw` 노드의 파라미터 값 변경. `get`, `list`도 있다 |
 | `ros2 bag record 토픽들` | 토픽을 파일로 녹화. `Ctrl+C`로 멈추면 폴더가 생긴다 |
 | `ros2 run rqt_publisher rqt_publisher` | 메시지를 일정 주기로 보내는 창 프로그램 |
 | `ros2 run rqt_plot rqt_plot 토픽/필드` | 값을 실시간 그래프로 그리는 창 프로그램 |
@@ -746,36 +750,35 @@ PlatformIO가 받아 둔 도구는 `~/.platformio/`에, 빌드 결과물은 각 
 
 | 명령 | 뜻 |
 |---|---|
-| `./test/host/run_host_tests.sh` (`firmware/mitt_dbw`에서) | 판단 코드를 PC에서 컴파일해 단위 테스트 실행. `N passed, 0 failed`면 통과 |
+| `./test/host/run_host_tests.sh` (`firmware/mitt_dbw`에서) | 판단 코드를 PC에서 컴파일해 단위 테스트 실행. 마지막 줄이 `host tests: all 12 files passed`면 통과 |
 | `./scripts/build_microros_lib.sh` (`firmware/mitt_dbw`에서) | micro-ROS 라이브러리를 Docker로 다시 만든다. 새 PC에서 처음, 또는 `mitt_msgs`가 바뀌었을 때 (약 5분) |
 
 ---
 
 ## 8. 펌웨어 코드 구조
 
-펌웨어는 **단계마다 기능을 하나씩 더하며** 자란다. 지금은 Stage 0(센싱만)이고, 각 단계가 끝날 때마다 git 커밋으로
-남긴다. 파일은 역할별로 나뉘어 있고, "판단하는 코드"와 "핀을 만지는 코드"를 분리한 것이 핵심이다.
+파일은 역할별로 나뉘어 있고, **"판단하는 코드"와 "핀을 만지는 코드"를 분리한 것**이 핵심이다. 클래스별 책임은
+[코드 구조](../../01_development/01_firmware/06_firmware_code_structure.md)에 있다.
 
-| 파일 | 역할 | 지금 |
-|---|---|---|
-| `include/mitt_config.h` | 모든 숫자(핀, 주기, 보정값, 한계값)를 한곳에. 태그로 출처 표시: `[FROZEN]` 문서 고정, `[SPEC]` 설계값, `[MEASURE]` 측정해서 채울 값, `[POLICY]` 팀 확정 필요 (Stage 1부터 `[TUNE]` 튜닝값 추가) | 센싱용 값 |
-| `src/sensors.*` | **판단만 하는 코드**: 각도를 믿어도 되는지(타당성 검사), 엔코더 → 속도. Arduino에 의존하지 않아 PC에서 테스트 가능 | 있음 |
-| `src/hal.*` | **핀만 만지는 코드**: 센서 읽기, 펄스 출력(지금은 1500 µs 고정), 워치독 | 있음 |
-| `src/uros_node.*` | micro-ROS: 토픽, 서비스, 재연결 | 있음 |
-| `src/calibration.*` | 영점 c0를 EEPROM에 저장해 재부팅 후에도 유지 | 있음 |
-| `src/main.cpp` | 위 부품을 묶는 200 Hz 루프 | 있음 |
-| `test/host/` | PC에서 돌리는 단위 테스트 | 센서 판단 21개 |
-| (Stage 1) 조향 판단 코드 | 모드, PID, 한계·stall·끊김 규칙 | 추가 예정 |
-| (Stage 2) 구동 판단 코드 | 속도 제한, 가감속 제한 | 추가 예정 |
+| 폴더 (`firmware/mitt_dbw/`, `include/`와 `src/`에 같은 이름) | 역할 |
+|---|---|
+| `config/` | 모든 숫자. `mitt_config.h`는 공통, `vehicle_config.h`는 차량마다 다른 값(센서 종류, 보정값). 값마다 출처 태그가 붙는다: `[FROZEN]` 문서 고정, `[SPEC]` 설계값, `[MEASURE]` 측정값, `[POLICY]` 팀이 정한 값, `[TUNE]` 튜닝한 값 |
+| `core/` | **판단만 하는 코드.** 센서를 믿을지, 어떤 모드인지, effort를 얼마 낼지. Arduino에 의존하지 않아 PC에서 테스트한다 |
+| `hal/` | **핀만 만지는 코드.** 센서 읽기, 펄스 출력, 릴레이, 워치독, EEPROM |
+| `uros/` | micro-ROS 연결, 토픽, 서비스 |
+| `app/firmware.*` | 위 부품을 묶어 정해진 순서로 부른다 |
+| `test/host/` | PC에서 돌리는 단위 테스트 |
 
-루프는 5 ms(200 Hz)마다 다음을 반복한다. 기능이 늘어도 이 뼈대는 그대로이고, 2·3번 단계만 채워진다.
+루프는 4.8 ms(208 Hz)마다 다음을 반복한다.
 
 ```
-1. 읽기   : 각도 센서, 엔코더 (Stage 1부터 명령·파라미터도)
-2. 판단   : 센서를 믿을 수 있나? (Stage 1부터 PID → effort)
-3. 쓰기   : (Stage 1부터) effort → 펄스 폭 → 핀 2, 3
+1. 읽기   : 각도 센서, 엔코더, E-stop, RC, 노트북 명령
+2. 판단   : 믿을 수 있는 입력인가? 지금 모드는? 조향·구동 effort는?
+3. 쓰기   : 릴레이 게이트, effort → 펄스 폭 → 핀 2, 3
 4. 확인   : 여기까지 왔다는 증거로 워치독에 밥 주기
 ```
+
+micro-ROS 통신과 IMU 읽기는 이 사이의 남는 시간에 한 조각씩 한다.
 
 판단 코드를 핀에서 분리해 두면, 센서나 모터를 연결하기 전에 "자석이 빠지면 바로 고장으로 잡는가", "각도가 한 번에
 튀면 믿지 않는가" 같은 규칙을 PC에서 여러 상황으로 시험할 수 있다(`./test/host/run_host_tests.sh`).
@@ -840,7 +843,7 @@ PlatformIO가 받아 둔 도구는 `~/.platformio/`에, 빌드 결과물은 각 
 
 # 경로는 모두 저장소 루트 기준
 cd firmware/mitt_dbw
-pio run -e mitt_dbw -t upload        # 빌드 + 업로드 (agent는 먼저 끈다. 첫 시도가 실패하면 한 번 더)
+pio run -e mitt_dbw_v2 -t upload     # 빌드 + 업로드 (agent는 먼저 끈다. 첫 시도가 실패하면 한 번 더)
 ./test/host/run_host_tests.sh        # PC 단위 테스트
 ./scripts/build_microros_lib.sh      # micro-ROS 라이브러리 재생성 (새 PC, 메시지 변경 시)
 
@@ -850,6 +853,8 @@ cd ros2_ws && source /opt/ros/humble/setup.bash && colcon build --packages-selec
 # agent와 확인 (~/uros_ws = 04-firmware.md §4.2의 agent 설치 위치)
 source /opt/ros/humble/setup.bash && source ~/uros_ws/install/local_setup.bash
 ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyACM0 -b 115200
-ros2 topic hz /mitt/dbw/status       # 다른 터미널 (ros2_ws/install/setup.bash 를 source)
+# 다른 터미널 (저장소 루트에서)
+MITT_VEHICLE=2 source ros2_ws/setup_env.sh && export ROS_LOCALHOST_ONLY=0
+ros2 topic hz /mitt/dbw/status
 ros2 service call /mitt/dbw/zero_steering std_srvs/srv/Trigger {}
 ```
